@@ -19,6 +19,13 @@ UserBehavior.csv
 *.pkl
 data/raw/
 
+# Streamlit Cloud：允许 AI 证据小表入库（原始大 CSV 仍忽略）
+!outputs/
+!outputs/tables/
+!outputs/tables/category_level_summary.csv
+!outputs/tables/user_level_funnel_evidence.csv
+!outputs/tables/user_level_conversion_stats.csv
+
 # 输出结果
 output/
 *.png

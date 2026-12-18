@@ -49,6 +49,37 @@ RETURN_REASON_CN: Dict[str, str] = {
     "damaged": "商品破损",
 }
 
+# ECT 二分：期望落差类 vs 非落差类
+# 落差类 = 尺码 / 版型 / 色差 / 质量·破损；非落差类 = 改变主意 / 未退货
+ECT_GAP_REASONS = {
+    "size_too_large",
+    "too_large",
+    "size_too_small",
+    "too_small",
+    "poor_fit",
+    "wrong_color",
+    "quality_defect",
+    "defective",
+    "damaged",
+}
+ECT_NON_GAP_REASONS = {
+    "changed_mind",
+    "not_returned",
+}
+
+
+def ect_reason_class(reason: object) -> str:
+    """将 return_reason 映射为 ECT 类：期望落差类 / 非落差类 / 其他。"""
+    if not isinstance(reason, str):
+        return "其他"
+    key = reason.strip().lower()
+    if key in ECT_GAP_REASONS:
+        return "期望落差类"
+    if key in ECT_NON_GAP_REASONS:
+        return "非落差类"
+    return "其他"
+
+
 # 这些不是真正的“退货原因”，词云统计时要剔除
 NON_RETURN_REASONS = {"未退货"}
 

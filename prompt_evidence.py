@@ -1,0 +1,650 @@
+"""
+AI 避雷导购：结构化证据组装 + 固定 JSON 输出约定。
+
+证据字段：
+  - 品类样本量、退货率、Top 退货原因、期望落差占比
+  - 行为侧宏观：cart 弃单率 / cart→buy / 中位决策间隔（匿名漏斗，不与中文品类对齐）
+
+LLM 必须区分：
+  - 事前预警（感知风险 / 决策犹豫）→ pre_purchase_risk
+  - 事后归因（期望落差 / ECT 未确认）→ post_purchase_disconfirmation
+并输出固定 JSON：pre_purchase_risk, post_purchase_disconfirmation,
+suggestion, evidence_used
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any
+
+import pandas as pd
+
+# 固定输出字段（验收契约）
+JSON_FIELDS = (
+    "pre_purchase_risk",
+    "post_purchase_disconfirmation",
+    "suggestion",
+    "evidence_used",
+)
+
+SYSTEM_PROMPT = (
+    "你是电商避雷专家。必须严格区分「事前预警」与「事后归因」。"
+    "只依据用户消息中的结构化证据作答，禁止编造未给出的统计数字。"
+    "只输出一个 JSON 对象，不要 Markdown 代码围栏，不要其它说明文字。"
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+TABLES = BASE_DIR / "outputs" / "tables"
+CATEGORY_SUMMARY = TABLES / "category_level_summary.csv"
+USER_FUNNEL_EVIDENCE = TABLES / "user_level_funnel_evidence.csv"
+USER_CONVERSION = TABLES / "user_level_conversion_stats.csv"
+FASHION_CSV = BASE_DIR / "fashion_returns_master.csv"
+
+CATEGORY_CN = {
+    "dress": "连衣裙/裙装",
+    "trousers": "裤装",
+    "jeans": "牛仔裤",
+    "t_shirt": "T恤",
+    "shoes": "鞋靴",
+    "activewear": "运动服",
+    "knitwear": "针织衫",
+    "jacket": "外套",
+    "accessories": "配饰",
+    "lingerie": "内衣",
+}
+
+
+def _pct(x: float | None, digits: int = 1) -> str:
+    if x is None or (isinstance(x, float) and pd.isna(x)):
+        return "—"
+    return f"{100.0 * float(x):.{digits}f}%"
+
+
+def _load_category_row(category: str) -> dict[str, Any] | None:
+    if CATEGORY_SUMMARY.exists():
+        df = pd.read_csv(CATEGORY_SUMMARY)
+        hit = df[df["category"].astype(str) == str(category)]
+        if len(hit):
+            r = hit.iloc[0]
+            return {
+                "category": str(r["category"]),
+                "category_cn": CATEGORY_CN.get(
+                    str(category), str(r.get("category_cn", category))
+                ),
+                "n_orders": int(r["n_orders"]),
+                "n_returned": int(r["n_returned"]),
+                "return_rate": float(r["return_rate"]),
+                "gap_share_among_returns": float(r["gap_share_among_returns"]),
+                "top_return_reasons": str(r.get("top_return_reasons", "")),
+                "is_high_return": bool(r.get("is_high_return", False)),
+                "is_gap_dominant": bool(r.get("is_gap_dominant", False)),
+                "high_and_gap_driven": bool(r.get("high_and_gap_driven", False)),
+                "source": "category_level_summary.csv",
+            }
+
+    # 回退：现场从 fashion CSV 聚合
+    if not FASHION_CSV.exists():
+        return None
+    from returns_analysis import ECT_GAP_REASONS, map_reason
+
+    df = pd.read_csv(
+        FASHION_CSV, usecols=["category", "returned", "return_reason"]
+    )
+    g = df[df["category"].astype(str) == str(category)]
+    if g.empty:
+        return None
+    ret = g[g["returned"] == 1]
+    n = len(g)
+    n_ret = len(ret)
+    gap_share = (
+        float(ret["return_reason"].astype(str).str.lower().isin(ECT_GAP_REASONS).mean())
+        if n_ret
+        else float("nan")
+    )
+    reason_cn = ret["return_reason"].map(
+        lambda x: map_reason(x) or "其他"
+    )
+    top = reason_cn.value_counts().head(3)
+    top_str = "；".join(f"{k}({v / n_ret:.1%})" for k, v in top.items()) if n_ret else ""
+    return {
+        "category": str(category),
+        "category_cn": CATEGORY_CN.get(str(category), str(category)),
+        "n_orders": int(n),
+        "n_returned": int(n_ret),
+        "return_rate": float(g["returned"].mean()),
+        "gap_share_among_returns": gap_share,
+        "top_return_reasons": top_str,
+        "is_high_return": False,
+        "is_gap_dominant": bool(gap_share >= 0.8) if pd.notna(gap_share) else False,
+        "source": "fashion_returns_master.csv(runtime)",
+    }
+
+
+def _load_behavior_macro() -> dict[str, Any] | None:
+    """行为侧宏观风险背景（匿名漏斗；可展示则返回）。"""
+    out: dict[str, Any] = {
+        "available": False,
+        "scope_note": (
+            "匿名品类宏观漏斗（UserBehavior），不与服装中文品类强行对齐"
+        ),
+    }
+    if USER_CONVERSION.exists():
+        r = pd.read_csv(USER_CONVERSION).iloc[0]
+        out.update(
+            {
+                "available": True,
+                "n_users": int(r.get("n_users", 0)),
+                "cart_to_buy_rate": float(r.get("cart_to_buy_rate", float("nan"))),
+                "cart_abandon_rate": float(r.get("cart_abandon_rate", float("nan"))),
+                "fav_to_buy_rate": float(r.get("fav_to_buy_rate", float("nan"))),
+                "median_cart_to_buy_hours": float(
+                    r.get("median_cart_to_buy_hours", float("nan"))
+                ),
+                "source": "user_level_conversion_stats.csv",
+            }
+        )
+        return out
+
+    if USER_FUNNEL_EVIDENCE.exists():
+        ev = pd.read_csv(USER_FUNNEL_EVIDENCE).set_index("evidence_id")
+        def v(eid: str) -> float:
+            return float(ev.loc[eid, "value"]) if eid in ev.index else float("nan")
+
+        out.update(
+            {
+                "available": True,
+                "cart_abandon_rate": v("E1_cart_abandon_rate"),
+                "cart_to_buy_rate": v("E2_cart_to_buy_rate"),
+                "fav_to_buy_rate": v("E3_fav_to_buy_rate"),
+                "median_cart_to_buy_hours": v("E4_median_cart_to_buy_hours"),
+                "source": "user_level_funnel_evidence.csv",
+            }
+        )
+        return out
+    return out
+
+
+def build_structured_evidence(category: str | None) -> dict[str, Any]:
+    """组装当前品类的结构化证据包。"""
+    cat = _load_category_row(category) if category else None
+    behavior = _load_behavior_macro()
+    return {
+        "category_evidence": cat,
+        "behavior_macro_risk": behavior,
+        "data_boundary": {
+            "returns_side": "fashion_returns_master 服装/时尚品类（不含男装/美妆/数码）",
+            "behavior_side": "UserBehavior 匿名 category_id 宏观漏斗，不与中文服装品类硬对齐",
+        },
+    }
+
+
+def evidence_to_display_rows(evidence: dict[str, Any]) -> pd.DataFrame:
+    """供 Streamlit 表格展示。"""
+    rows: list[dict[str, str]] = []
+    cat = evidence.get("category_evidence")
+    if cat:
+        rows.extend(
+            [
+                {"区块": "退货品类", "字段": "品类", "值": cat["category_cn"]},
+                {"区块": "退货品类", "字段": "样本量(订单)", "值": f"{cat['n_orders']:,}"},
+                {"区块": "退货品类", "字段": "退货量", "值": f"{cat['n_returned']:,}"},
+                {"区块": "退货品类", "字段": "退货率", "值": _pct(cat["return_rate"])},
+                {
+                    "区块": "退货品类",
+                    "字段": "期望落差占比(退货内)",
+                    "值": _pct(cat["gap_share_among_returns"]),
+                },
+                {
+                    "区块": "退货品类",
+                    "字段": "Top 退货原因",
+                    "值": cat["top_return_reasons"] or "—",
+                },
+                {
+                    "区块": "退货品类",
+                    "字段": "高退货∧落差主导",
+                    "值": (
+                        "是"
+                        if cat.get("high_and_gap_driven")
+                        or (cat.get("is_high_return") and cat.get("is_gap_dominant"))
+                        else (
+                            "落差主导"
+                            if cat.get("is_gap_dominant")
+                            else "否"
+                        )
+                    ),
+                },
+            ]
+        )
+    else:
+        rows.append(
+            {"区块": "退货品类", "字段": "状态", "值": "无可用品类证据（缺汇总表/CSV）"}
+        )
+
+    beh = evidence.get("behavior_macro_risk") or {}
+    if beh.get("available"):
+        rows.extend(
+            [
+                {
+                    "区块": "行为宏观(匿名)",
+                    "字段": "范围",
+                    "值": beh.get("scope_note", "—"),
+                },
+                {
+                    "区块": "行为宏观(匿名)",
+                    "字段": "cart 弃单率",
+                    "值": _pct(beh.get("cart_abandon_rate")),
+                },
+                {
+                    "区块": "行为宏观(匿名)",
+                    "字段": "cart→buy 转化率",
+                    "值": _pct(beh.get("cart_to_buy_rate")),
+                },
+                {
+                    "区块": "行为宏观(匿名)",
+                    "字段": "fav→buy 转化率",
+                    "值": _pct(beh.get("fav_to_buy_rate")),
+                },
+                {
+                    "区块": "行为宏观(匿名)",
+                    "字段": "cart→buy 中位间隔",
+                    "值": (
+                        f"{float(beh['median_cart_to_buy_hours']):.1f} 小时"
+                        if beh.get("median_cart_to_buy_hours") is not None
+                        and pd.notna(beh.get("median_cart_to_buy_hours"))
+                        else "—"
+                    ),
+                },
+            ]
+        )
+    else:
+        rows.append(
+            {
+                "区块": "行为宏观(匿名)",
+                "字段": "状态",
+                "值": "暂不可展示（缺 user_level_conversion_stats / funnel_evidence）",
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def format_structured_prompt(evidence: dict[str, Any]) -> str:
+    """把证据格式化为 LLM user prompt（结构化 + 固定 JSON 输出契约）。"""
+    cat = evidence.get("category_evidence")
+    beh = evidence.get("behavior_macro_risk") or {}
+    boundary = evidence.get("data_boundary") or {}
+
+    lines = [
+        "请基于【结构化证据】分析，并严格区分：",
+        "- 事前预警（pre_purchase_risk）：下单前的感知风险/决策犹豫（可用行为宏观弃单、决策间隔作背景；",
+        "  不得把匿名漏斗说成「本服装品类弃单率」）。",
+        "- 事后归因（post_purchase_disconfirmation）：购买后的期望落差/ECT 未确认",
+        "  （退货率、期望落差占比、Top 退货原因）。",
+        "不得编造证据中未出现的数字；不要把匿名行为品类与服装中文品类当成同一套类目。",
+        "",
+        "【数据边界】",
+        f"- 退货侧：{boundary.get('returns_side', '—')}",
+        f"- 行为侧：{boundary.get('behavior_side', '—')}",
+        "",
+        "【退货品类证据｜主要用于事后归因】",
+    ]
+    if cat:
+        lines.extend(
+            [
+                f"- 品类：{cat['category_cn']}（`{cat['category']}`）",
+                f"- 样本量：{cat['n_orders']} 单；退货 {cat['n_returned']} 单",
+                f"- 退货率：{_pct(cat['return_rate'])}",
+                f"- 期望落差占比（退货原因中）：{_pct(cat['gap_share_among_returns'])}",
+                f"- Top 退货原因：{cat['top_return_reasons'] or '—'}",
+                f"- 是否高退货：{'是' if cat.get('is_high_return') else '否'}；"
+                f"是否落差主导：{'是' if cat.get('is_gap_dominant') else '否'}",
+            ]
+        )
+    else:
+        lines.append("- （缺失）无品类退货汇总；事后归因请写「证据不足」。")
+
+    lines.extend(["", "【行为侧宏观风险背景｜主要用于事前预警】"])
+    if beh.get("available"):
+        lines.extend(
+            [
+                f"- 声明：{beh.get('scope_note', '匿名宏观漏斗')}",
+                f"- 用户级 cart 弃单率：{_pct(beh.get('cart_abandon_rate'))}",
+                f"- 用户级 cart→buy：{_pct(beh.get('cart_to_buy_rate'))}",
+                f"- 用户级 fav→buy：{_pct(beh.get('fav_to_buy_rate'))}",
+                (
+                    f"- cart→buy 决策间隔中位数："
+                    f"{float(beh['median_cart_to_buy_hours']):.1f} 小时"
+                    if beh.get("median_cart_to_buy_hours") is not None
+                    and pd.notna(beh.get("median_cart_to_buy_hours"))
+                    else "- cart→buy 决策间隔中位数：—"
+                ),
+            ]
+        )
+    else:
+        lines.append("- （不可展示）行为宏观证据缺失；事前预警勿臆造转化率。")
+
+    schema = {
+        "pre_purchase_risk": "string，事前预警：感知风险/决策犹豫，1-2句，可引用行为宏观指标",
+        "post_purchase_disconfirmation": (
+            "string，事后归因：期望落差/退货驱动，1-2句，须引用退货率或落差占比或Top原因"
+        ),
+        "suggestion": ["string", "string", "string"],
+        "evidence_used": ["string，列出实际用到的证据字段名或原句短摘"],
+    }
+    lines.extend(
+        [
+            "",
+            "【输出格式｜必须】",
+            "只输出如下 JSON（字段名固定，不要增删字段，不要代码围栏）：",
+            json.dumps(schema, ensure_ascii=False, indent=2),
+            "suggestion 必须恰好 3 条可执行建议；evidence_used 至少 2 项且能在上文证据中找到。",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _extract_json_object(text: str) -> dict[str, Any] | None:
+    if not text or not str(text).strip():
+        return None
+    raw = str(text).strip()
+    # 去掉 ```json ... ``` 围栏
+    fence = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, flags=re.DOTALL | re.I)
+    if fence:
+        raw = fence.group(1)
+    try:
+        obj = json.loads(raw)
+        if isinstance(obj, dict):
+            return obj
+    except json.JSONDecodeError:
+        pass
+    # 回退：截取第一个 {...}
+    start, end = raw.find("{"), raw.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            obj = json.loads(raw[start : end + 1])
+            if isinstance(obj, dict):
+                return obj
+        except json.JSONDecodeError:
+            return None
+    return None
+
+
+# 失败回退：静态骨架（再由证据填充）；保证四字段始终齐全
+FAILURE_FALLBACK_TEMPLATE: dict[str, Any] = {
+    "pre_purchase_risk": (
+        "【回退模板·事前预警】行为宏观显示购买前存在弃单与决策延迟，"
+        "下单前请提高对合身/信息不足的警觉（匿名漏斗背景，非本服装品类专属弃单率）。"
+    ),
+    "post_purchase_disconfirmation": (
+        "【回退模板·事后归因】退货侧常见期望落差（尺码/版型/色差/质量）；"
+        "请结合本页品类退货率与 Top 原因理解，勿忽略样本与落差占比。"
+    ),
+    "suggestion": [
+        "下单前对照尺码表与「偏大/偏小」评价，优先看同身高体重晒图。",
+        "选择含运费险、版型/模特实拍清晰的店铺，降低色差与合身误判。",
+        "犹豫时先收藏比价与面料说明，确认合身信息后再付款。",
+    ],
+    "evidence_used": ["fallback_template", "format_validation_failed"],
+}
+
+# 触发「整包回退」的硬错误（软错误则尝试修补）
+HARD_FAIL_MARKERS = (
+    "未解析到 JSON 对象",
+    "JSON 根类型不是 object",
+    "含未知字段",
+)
+
+
+def _as_str_list(val: Any, *, split_str: bool = True) -> list[str]:
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str) and val.strip():
+        if split_str:
+            parts = re.split(r"[\n；;]+", val)
+            return [p.strip() for p in parts if p.strip()]
+        return [val.strip()]
+    return []
+
+
+def parse_advice_json(text: str) -> tuple[dict[str, Any], list[str]]:
+    """
+    解析并做格式校验（不自动回退）。
+    返回 (规范化后的 dict, 问题列表)。
+    """
+    problems: list[str] = []
+    obj = _extract_json_object(text)
+    if obj is None:
+        problems.append("未解析到 JSON 对象")
+        return {k: None for k in JSON_FIELDS}, problems
+    if not isinstance(obj, dict):
+        problems.append("JSON 根类型不是 object")
+        return {k: None for k in JSON_FIELDS}, problems
+
+    extra = sorted(set(obj) - set(JSON_FIELDS))
+    if extra:
+        problems.append(f"含未知字段: {', '.join(extra)}")
+
+    out: dict[str, Any] = {}
+    for key in JSON_FIELDS:
+        if key not in obj:
+            problems.append(f"缺少字段: {key}")
+        out[key] = obj.get(key)
+
+    for key in ("pre_purchase_risk", "post_purchase_disconfirmation"):
+        val = out.get(key)
+        if val is None or (isinstance(val, str) and not val.strip()):
+            out[key] = ""
+            problems.append(f"{key} 为空")
+        elif not isinstance(val, str):
+            out[key] = str(val).strip()
+            problems.append(f"{key} 类型非 string，已转换")
+        else:
+            out[key] = val.strip()
+            if len(out[key]) < 8:
+                problems.append(f"{key} 过短(<8字)")
+            if len(out[key]) > 400:
+                out[key] = out[key][:400]
+                problems.append(f"{key} 过长，已截断至400字")
+
+    if "suggestion" in obj and not isinstance(obj.get("suggestion"), (list, str)):
+        problems.append("suggestion 类型非法（应为 array 或 string）")
+    out["suggestion"] = _as_str_list(out.get("suggestion"))
+    if len(out["suggestion"]) != 3:
+        problems.append(f"suggestion 条数={len(out['suggestion'])}（期望 3）")
+    for i, tip in enumerate(out["suggestion"]):
+        if len(tip) < 2:
+            problems.append(f"suggestion[{i}] 过短")
+
+    if "evidence_used" in obj and not isinstance(obj.get("evidence_used"), (list, str)):
+        problems.append("evidence_used 类型非法（应为 array 或 string）")
+    out["evidence_used"] = _as_str_list(out.get("evidence_used"), split_str=False)
+    if len(out["evidence_used"]) < 2:
+        problems.append("evidence_used 少于 2 项")
+    if len(out["evidence_used"]) > 10:
+        out["evidence_used"] = out["evidence_used"][:10]
+        problems.append("evidence_used 过多，已截断至10项")
+
+    return out, problems
+
+
+def validate_advice_format(parsed: dict[str, Any], problems: list[str]) -> bool:
+    """格式是否通过（无问题且四字段形状正确）。"""
+    if problems:
+        return False
+    if not isinstance(parsed.get("pre_purchase_risk"), str):
+        return False
+    if not isinstance(parsed.get("post_purchase_disconfirmation"), str):
+        return False
+    if not isinstance(parsed.get("suggestion"), list) or len(parsed["suggestion"]) != 3:
+        return False
+    if not isinstance(parsed.get("evidence_used"), list) or len(parsed["evidence_used"]) < 2:
+        return False
+    return True
+
+
+def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[str, Any]:
+    """证据驱动的失败回退模板（字段齐全，可直接展示）。"""
+    evidence = evidence or {}
+    cat = evidence.get("category_evidence") or {}
+    beh = evidence.get("behavior_macro_risk") or {}
+    cn = cat.get("category_cn") or "该品类"
+    rr = _pct(cat.get("return_rate")) if cat else "—"
+    gap = _pct(cat.get("gap_share_among_returns")) if cat else "—"
+    top = (cat.get("top_return_reasons") if cat else None) or "尺码/版型"
+    abandon = _pct(beh.get("cart_abandon_rate")) if beh.get("available") else "—"
+    hours = (
+        f"{float(beh['median_cart_to_buy_hours']):.1f}小时"
+        if beh.get("available")
+        and beh.get("median_cart_to_buy_hours") is not None
+        and pd.notna(beh.get("median_cart_to_buy_hours"))
+        else "—"
+    )
+    used: list[str] = ["fallback_template"]
+    if cat:
+        used.extend([f"退货率={rr}", f"期望落差占比={gap}", f"Top原因={top}"])
+    if beh.get("available"):
+        used.extend([f"宏观cart弃单率={abandon}", f"宏观决策间隔={hours}"])
+    if len(used) < 2:
+        used = list(FAILURE_FALLBACK_TEMPLATE["evidence_used"])
+
+    return {
+        "pre_purchase_risk": (
+            f"【回退·事前预警】行为宏观 cart 弃单约 {abandon}、决策间隔中位约 {hours}，"
+            f"下单前存在感知风险与决策犹豫；匿名漏斗背景，非「{cn}」专属弃单率。"
+            if beh.get("available")
+            else FAILURE_FALLBACK_TEMPLATE["pre_purchase_risk"]
+        ),
+        "post_purchase_disconfirmation": (
+            f"【回退·事后归因】{cn} 退货率约 {rr}，期望落差占比约 {gap}，"
+            f"Top 原因为 {top}，属期望—绩效落差驱动的事后未确认。"
+            if cat
+            else FAILURE_FALLBACK_TEMPLATE["post_purchase_disconfirmation"]
+        ),
+        "suggestion": list(FAILURE_FALLBACK_TEMPLATE["suggestion"]),
+        "evidence_used": used[:5],
+    }
+
+
+def _needs_hard_fallback(problems: list[str]) -> bool:
+    if any(any(m in p for m in HARD_FAIL_MARKERS) for p in problems):
+        return True
+    # 事前/事后双空 → 硬回退
+    empty_core = sum(
+        1
+        for p in problems
+        if p.startswith("pre_purchase_risk 为空")
+        or p.startswith("post_purchase_disconfirmation 为空")
+    )
+    return empty_core >= 2
+
+
+def _soft_patch(
+    parsed: dict[str, Any], problems: list[str], fallback: dict[str, Any]
+) -> tuple[dict[str, Any], list[str]]:
+    """软修补：用回退模板补齐条数/空字段，保留模型已给出的有效内容。"""
+    notes = list(problems)
+    out = {k: parsed.get(k) for k in JSON_FIELDS}
+
+    if not (out.get("pre_purchase_risk") or "").strip():
+        out["pre_purchase_risk"] = fallback["pre_purchase_risk"]
+        notes.append("已回退填充 pre_purchase_risk")
+    if not (out.get("post_purchase_disconfirmation") or "").strip():
+        out["post_purchase_disconfirmation"] = fallback["post_purchase_disconfirmation"]
+        notes.append("已回退填充 post_purchase_disconfirmation")
+
+    tips = list(out.get("suggestion") or [])
+    fb_tips = list(fallback["suggestion"])
+    while len(tips) < 3:
+        tips.append(fb_tips[len(tips) % len(fb_tips)])
+        notes.append(f"已回退补齐 suggestion[{len(tips)-1}]")
+    out["suggestion"] = tips[:3]
+
+    used = list(out.get("evidence_used") or [])
+    for item in fallback["evidence_used"]:
+        if len(used) >= 2:
+            break
+        if item not in used:
+            used.append(item)
+            notes.append("已回退补齐 evidence_used")
+    if len(used) < 2:
+        used = list(fallback["evidence_used"])
+        notes.append("已整表替换 evidence_used")
+    out["evidence_used"] = used
+
+    return out, notes
+
+
+def resolve_advice_payload(
+    raw_text: str | None,
+    evidence: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """
+    格式校验 + 失败回退入口。
+
+    返回：
+      {
+        ok: bool,              # 原始输出是否通过校验
+        used_fallback: bool,   # 是否启用回退（硬/软）
+        fallback_mode: str,    # none | soft_patch | hard_template
+        problems: [str],
+        data: {四字段...},
+        raw_preview: str,
+      }
+    """
+    evidence = evidence or {}
+    fallback = build_fallback_advice_json(evidence)
+    raw_preview = (raw_text or "")[:800]
+
+    if raw_text is None or not str(raw_text).strip():
+        return {
+            "ok": False,
+            "used_fallback": True,
+            "fallback_mode": "hard_template",
+            "problems": ["模型输出为空"],
+            "data": fallback,
+            "raw_preview": raw_preview,
+        }
+
+    parsed, problems = parse_advice_json(raw_text)
+    if validate_advice_format(parsed, problems):
+        return {
+            "ok": True,
+            "used_fallback": False,
+            "fallback_mode": "none",
+            "problems": [],
+            "data": {k: parsed[k] for k in JSON_FIELDS},
+            "raw_preview": raw_preview,
+        }
+
+    if _needs_hard_fallback(problems):
+        return {
+            "ok": False,
+            "used_fallback": True,
+            "fallback_mode": "hard_template",
+            "problems": problems + ["已启用失败回退模板"],
+            "data": fallback,
+            "raw_preview": raw_preview,
+        }
+
+    patched, notes = _soft_patch(parsed, problems, fallback)
+    # 软补后仍须通过形状校验
+    soft_problems = [p for p in notes if p]
+    if validate_advice_format(patched, []):
+        return {
+            "ok": False,
+            "used_fallback": True,
+            "fallback_mode": "soft_patch",
+            "problems": problems + soft_problems,
+            "data": {k: patched[k] for k in JSON_FIELDS},
+            "raw_preview": raw_preview,
+        }
+
+    return {
+        "ok": False,
+        "used_fallback": True,
+        "fallback_mode": "hard_template",
+        "problems": problems + soft_problems + ["软修补仍失败，改用整包回退模板"],
+        "data": fallback,
+        "raw_preview": raw_preview,
+    }

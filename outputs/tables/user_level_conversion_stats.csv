@@ -1,0 +1,2 @@
+n_users,n_users_with_cart,n_users_with_fav,n_users_with_buy,n_cart_to_buy,n_cart_abandon,cart_to_buy_rate,cart_abandon_rate,fav_to_buy_rate,median_cart_to_buy_sec,median_fav_to_buy_sec,median_cart_to_buy_hours,median_fav_to_buy_hours
+987994,738996,389823,672404,353828,385168,0.478796,0.521204,0.428287,152276.5,151155.0,42.299,41.9875

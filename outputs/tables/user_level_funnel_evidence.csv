@@ -1,0 +1,6 @@
+evidence_id,metric,value,construct_link,narrative
+E1_cart_abandon_rate,加购后时间序弃单率,0.521204,感知风险→弃单（R）,有 cart 用户中过半未在首次加购后完成 buy，符合高感知风险下的决策退出
+E2_cart_to_buy_rate,加购→购买转化率,0.478796,风险接受后的成交,与弃单率互补；转化不足 50% 说明意图到成交摩擦大
+E3_fav_to_buy_rate,收藏→购买转化率,0.428287,犹豫式意图的兑现率,收藏路径转化更低，对应更强的观望/信息搜寻未完成
+E4_median_cart_to_buy_hours,cart→buy 间隔中位数(小时),42.299,决策犹豫的时间维,成交用户中位仍需约数十小时，支持“犹豫而非即时冲动下单”
+E5_median_fav_to_buy_hours,fav→buy 间隔中位数(小时),41.9875,决策犹豫的时间维,收藏到购买中位间隔与加购路径同量级，强化延迟决策叙事

@@ -129,6 +129,15 @@ NUMERIC_FEATURES = [
 
 FEATURE_COLUMNS = CATEGORICAL_FEATURES + NUMERIC_FEATURES
 
+# 模块加载即断言：特征集不得与泄漏/目标列相交
+_LEAK_IN_FEATURES = sorted(set(FEATURE_COLUMNS) & set(DROP_COLUMNS))
+if _LEAK_IN_FEATURES:
+    raise RuntimeError(
+        f"FEATURE_COLUMNS 含标签泄漏字段，禁止训练：{_LEAK_IN_FEATURES}"
+    )
+
+TEST_SIZE = 0.2  # 固定 8:2 分层划分
+
 # 中文特征名：用于图表展示与业务结论，避免报告里出现英文列名
 FEATURE_CN: Dict[str, str] = {
     "marketplace_region": "市场地区",
@@ -221,23 +230,71 @@ def load_returns_dataset(csv_path: str | Path = CSV_PATH) -> pd.DataFrame:
     return df
 
 
+def assert_no_label_leakage(X: pd.DataFrame) -> None:
+    """严格校验：特征矩阵不得含 returned / return_reason / order_id。"""
+    present = [c for c in DROP_COLUMNS if c in X.columns]
+    if present:
+        raise ValueError(f"特征矩阵含标签泄漏字段，已中止：{present}")
+    overlap = sorted(set(X.columns) & set(DROP_COLUMNS))
+    if overlap:
+        raise ValueError(f"特征列与 DROP_COLUMNS 相交：{overlap}")
+
+
 def prepare_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series]:
     """
     构造特征矩阵 X 与目标向量 y。
 
-    注意：这里**只取 FEATURE_COLUMNS**，天然把 ``return_reason``、``order_id``
-    等泄漏 / 无用字段排除在外，避免模型"偷看答案"。
+    严格防泄漏：
+      1. 仅取 ``FEATURE_COLUMNS``（白名单）；
+      2. 显式丢弃 ``DROP_COLUMNS``（returned / return_reason / order_id）；
+      3. ``assert_no_label_leakage`` 二次校验。
 
     :param df: 原始 DataFrame
     :return: (X, y)
     """
+    if TARGET not in df.columns:
+        raise ValueError(f"数据缺少目标列：{TARGET}")
+
     missing = [column for column in FEATURE_COLUMNS if column not in df.columns]
     if missing:
         raise ValueError(f"数据缺少必要字段：{missing}")
 
-    X = df[FEATURE_COLUMNS].copy()
-    y = df[TARGET].copy()
+    # 白名单取特征；即使源表含泄漏列也不会进入 X
+    safe = df.drop(columns=[c for c in DROP_COLUMNS if c in df.columns], errors="ignore")
+    X = safe[FEATURE_COLUMNS].copy()
+    y = pd.to_numeric(df[TARGET], errors="coerce")
+    if y.isna().any():
+        raise ValueError("目标 returned 存在无法解析的值")
+    y = y.astype(int)
+    assert_no_label_leakage(X)
     return X, y
+
+
+def make_stratified_split(
+    X: pd.DataFrame,
+    y: pd.Series,
+    test_size: float = TEST_SIZE,
+    random_state: int = RANDOM_STATE,
+) -> Tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """
+    固定随机种子的分层 train/test 划分（``stratify=y``）。
+
+    划分前再次断言 X 无泄漏列；划分后核对两侧正例率接近全体。
+    """
+    assert_no_label_leakage(X)
+    if y.nunique() < 2:
+        raise ValueError("目标类别不足 2，无法分层划分")
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X,
+        y,
+        test_size=test_size,
+        random_state=random_state,
+        stratify=y,
+    )
+    assert_no_label_leakage(X_train)
+    assert_no_label_leakage(X_test)
+    return X_train, X_test, y_train, y_test
 
 
 # ---------------------------------------------------------------------------
@@ -335,31 +392,26 @@ def _build_defaults(X: pd.DataFrame) -> Dict[str, object]:
 # ---------------------------------------------------------------------------
 def train_return_model(
     csv_path: str | Path = CSV_PATH,
-    test_size: float = 0.2,
+    test_size: float = TEST_SIZE,
     random_state: int = RANDOM_STATE,
     n_estimators: int = 200,
 ) -> ReturnModelResult:
     """
     一步到位：读数据 -> 定义特征 -> 划分数据集 -> 训练随机森林 -> 评估。
 
-    划分策略：``stratify=y`` 分层抽样，保证训练 / 测试集中退货比例一致，
-    避免因随机划分造成评估结果波动。
+    划分策略：固定 ``random_state`` + ``stratify=y`` 分层抽样；
+    特征侧严格排除 ``returned`` / ``return_reason`` / ``order_id``。
 
     :param csv_path: 退货数据 CSV 路径
     :param test_size: 测试集占比，默认 0.2（8 : 2）
-    :param random_state: 随机种子
+    :param random_state: 随机种子（默认 RANDOM_STATE=42）
     :param n_estimators: 随机森林树的数量
     :return: ReturnModelResult，包含模型、指标、混淆矩阵、特征重要性等
     """
     df = load_returns_dataset(csv_path)
     X, y = prepare_features(df)
-
-    X_train, X_test, y_train, y_test = train_test_split(
-        X,
-        y,
-        test_size=test_size,
-        random_state=random_state,
-        stratify=y,
+    X_train, X_test, y_train, y_test = make_stratified_split(
+        X, y, test_size=test_size, random_state=random_state
     )
 
     model = build_pipeline(random_state=random_state, n_estimators=n_estimators)

@@ -2,21 +2,19 @@
 用户行为转化漏斗模块（天池 UserBehavior.csv）
 
 ====================================================================
-一、数据背景与抽样说明（可直接写进课程报告）
+一、数据背景与扫描说明（可直接写进课程报告）
 ====================================================================
 天池电商用户行为数据集 UserBehavior.csv 体积约 3.42GB，行数上亿，
-无法一次性读入内存。本模块采用如下策略：
+**禁止** ``pd.read_csv`` 全表载入。本模块采用：
 
-1. 使用 pandas 的 ``chunksize`` **分块读取**（默认每块 100 万行）；
-2. 对每一块随机抽取 **10%** 的样本（``sample(frac=0.10)``）；
-3. 抽样后**立即统计各行为发生次数并累加**，不把所有抽样明细拼接进内存，
-   从而把内存占用控制在一个数据块量级，避免内存溢出；
-4. 关键位置使用 ``del`` + ``gc.collect()`` 主动释放，并捕获 ``MemoryError``，
-   读取/绘图失败时返回友好提示而不是让页面崩溃。
+1. **DuckDB** ``read_csv`` 流式扫描，在引擎内聚合 ``behavior_type``；
+2. 仅把 4 行汇总结果取回 Python，不把明细载入 pandas；
+3. 可选 Bernoulli 抽样（``sample_ratio<1``）进一步降负载；默认全量聚合；
+4. 捕获文件缺失 / DuckDB 错误，返回友好提示而不让页面崩溃。
 
 因此报告里可以这样写：
-「因原始数据集过大（约 3.42GB），为保证分析可执行与内存安全，
-  采用 pandas 分块读取 + 每块随机抽样 10% 的方式进行建模与可视化。」
+「因原始数据集过大（约 3.42GB），使用 DuckDB 直接扫描 CSV 并在库内聚合，
+  避免将全表载入 pandas。」
 
 ====================================================================
 二、字段说明
@@ -49,10 +47,10 @@ Streamlit 中用法：
 
 from __future__ import annotations
 
-import gc
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
+import duckdb
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -61,7 +59,14 @@ import plotly.graph_objects as go
 # 路径与常量配置（基于当前文件定位，避免依赖运行时工作目录）
 # ---------------------------------------------------------------------------
 BASE_DIR = Path(__file__).resolve().parent
-USER_BEHAVIOR_CSV = BASE_DIR / "UserBehavior.csv"
+USER_BEHAVIOR_CANDIDATES = [
+    BASE_DIR / "data" / "raw" / "UserBehavior.csv",
+    BASE_DIR / "UserBehavior.csv",
+]
+USER_BEHAVIOR_CSV = next(
+    (p for p in USER_BEHAVIOR_CANDIDATES if p.exists()),
+    USER_BEHAVIOR_CANDIDATES[0],
+)
 
 # 原始文件无表头，这里显式指定字段名
 BEHAVIOR_COLUMNS = ["user_id", "item_id", "category_id", "behavior_type", "timestamp"]
@@ -77,89 +82,107 @@ BEHAVIOR_CN: Dict[str, str] = {
 # 漏斗层级顺序（按需求：浏览 -> 加购 -> 收藏 -> 下单）
 FUNNEL_ORDER = ["pv", "cart", "fav", "buy"]
 
-# 默认抽样 10%；默认每块 100 万行
-DEFAULT_SAMPLE_RATIO = 0.10
-DEFAULT_CHUNK_SIZE = 1_000_000
+# 默认全量 DuckDB 聚合；sample_ratio<1 时用 Bernoulli 抽样
+DEFAULT_SAMPLE_RATIO = 1.0
+DEFAULT_CHUNK_SIZE = 1_000_000  # 保留参数兼容旧调用，DuckDB 路径忽略
+
+
+def resolve_user_behavior_csv(csv_path: str | Path | None = None) -> Path:
+    if csv_path is not None:
+        path = Path(csv_path)
+        if path.exists():
+            return path
+        raise FileNotFoundError(f"未找到用户行为数据文件：{path}")
+    for p in USER_BEHAVIOR_CANDIDATES:
+        if p.exists():
+            return p
+    raise FileNotFoundError(
+        "未找到 UserBehavior.csv，已尝试：\n  - "
+        + "\n  - ".join(str(p) for p in USER_BEHAVIOR_CANDIDATES)
+    )
 
 
 def sample_behavior_counts(
-    csv_path: str | Path = USER_BEHAVIOR_CSV,
+    csv_path: str | Path | None = None,
     sample_ratio: float = DEFAULT_SAMPLE_RATIO,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     random_state: int = 42,
 ) -> Dict[str, object]:
     """
-    分块读取 UserBehavior.csv，并对每块随机抽样，累计各行为发生次数。
+    用 DuckDB 直接扫描 UserBehavior.csv，库内聚合行为次数（不载入 pandas 全表）。
 
-    内存安全要点：
-      - 只加载 ``behavior_type`` 一列（usecols），显著降低单块内存；
-      - 抽样后立刻 ``value_counts`` 并累加，不保留全部抽样记录；
-      - 每处理若干块主动 ``gc.collect()`` 回收内存。
-
-    注意：本函数以“各行为的发生次数”作为漏斗各层数值；
-    若改为按去重用户数统计，需要保存抽样后的 user_id 集合，内存开销更大。
-
-    :param csv_path: UserBehavior.csv 路径
-    :param sample_ratio: 抽样比例，默认 0.10（即 10%）
-    :param chunk_size: 每块读取行数，默认 1,000,000
-    :param random_state: 随机种子，保证结果可复现
-    :return: {
-        "counts":      {中文行为: 次数},
-        "raw_counts":  {英文行为: 次数},
-        "total_rows":  扫描到的总行数,
-        "sampled_rows": 抽样到的总行数,
-        "sample_ratio": 实际抽样比例,
-    }
+    :param csv_path: CSV 路径；默认自动探测 data/raw 与项目根
+    :param sample_ratio: 1.0=全量聚合；(0,1) 为 Bernoulli 抽样比例
+    :param chunk_size: 兼容旧 API，DuckDB 路径未使用
+    :param random_state: 抽样种子（仅 sample_ratio<1 时生效）
+    :return: counts / raw_counts / total_rows / sampled_rows / sample_ratio / engine
     """
-    path = Path(csv_path)
-    if not path.exists():
-        raise FileNotFoundError(f"未找到用户行为数据文件：{path}")
+    _ = chunk_size  # 兼容签名
+    path = resolve_user_behavior_csv(csv_path)
 
     if not (0 < sample_ratio <= 1):
         raise ValueError("sample_ratio 必须位于 (0, 1] 区间内。")
 
+    csv_posix = path.as_posix()
+    con = duckdb.connect()
+    try:
+        # 只投影 behavior_type，降低扫描带宽
+        base_scan = f"""
+            SELECT column3::VARCHAR AS behavior_type
+            FROM read_csv(
+                '{csv_posix}',
+                header = false,
+                columns = {{
+                    'column0': 'BIGINT',
+                    'column1': 'BIGINT',
+                    'column2': 'BIGINT',
+                    'column3': 'VARCHAR',
+                    'column4': 'BIGINT'
+                }},
+                delim = ',',
+                auto_detect = false,
+                parallel = true
+            )
+        """
+        if sample_ratio < 1.0:
+            # 抽样模式：先全量行数，再 Bernoulli 聚合（两次扫描）
+            con.execute(f"SELECT setseed({(random_state % 10000) / 10000.0})")
+            total_rows = int(
+                con.execute(f"SELECT COUNT(*) FROM ({base_scan})").fetchone()[0]
+            )
+            pct = sample_ratio * 100.0
+            rows = con.execute(
+                f"""
+                SELECT behavior_type, COUNT(*)::BIGINT AS cnt
+                FROM ({base_scan}) AS t
+                USING SAMPLE {pct}% (bernoulli)
+                GROUP BY behavior_type
+                """
+            ).fetchall()
+            sampled_rows = int(sum(r[1] for r in rows))
+        else:
+            # 全量：单次扫描同时得到分布与总行数
+            rows = con.execute(
+                f"""
+                SELECT behavior_type, COUNT(*)::BIGINT AS cnt
+                FROM ({base_scan})
+                GROUP BY behavior_type
+                """
+            ).fetchall()
+            sampled_rows = int(sum(r[1] for r in rows))
+            total_rows = sampled_rows
+    finally:
+        con.close()
+
     raw_counts: Dict[str, int] = {behavior: 0 for behavior in FUNNEL_ORDER}
-    total_rows = 0
-    sampled_rows = 0
+    for behavior_type, cnt in rows:
+        key = str(behavior_type).strip().lower()
+        if key in raw_counts:
+            raw_counts[key] = int(cnt)
 
-    # 分块读取：header=None（原始文件无表头）；只取 behavior_type 列省内存
-    reader = pd.read_csv(
-        path,
-        header=None,
-        names=BEHAVIOR_COLUMNS,
-        usecols=["behavior_type"],
-        dtype={"behavior_type": "category"},
-        chunksize=chunk_size,
-        engine="c",
-    )
-
-    for chunk_index, chunk in enumerate(reader):
-        total_rows += len(chunk)
-
-        # 每块随机抽样 10%；random_state + 块序号，保证可复现且各块抽样不同
-        sampled = chunk.sample(
-            frac=sample_ratio,
-            random_state=random_state + chunk_index,
-        )
-        sampled_rows += len(sampled)
-
-        # 统计本块抽样中各行为次数，并累加到总计数
-        value_counts = sampled["behavior_type"].value_counts()
-        for behavior in FUNNEL_ORDER:
-            raw_counts[behavior] += int(value_counts.get(behavior, 0))
-
-        # 主动释放本块对象，降低内存峰值
-        del chunk, sampled, value_counts
-
-        # 每处理 10 块回收一次内存，进一步防止内存持续增长
-        if (chunk_index + 1) % 10 == 0:
-            gc.collect()
-
-    # 英文行为名 -> 中文行为名
     counts: Dict[str, int] = {
         BEHAVIOR_CN[behavior]: raw_counts[behavior] for behavior in FUNNEL_ORDER
     }
-
     actual_ratio = (sampled_rows / total_rows) if total_rows else 0.0
 
     return {
@@ -168,6 +191,8 @@ def sample_behavior_counts(
         "total_rows": total_rows,
         "sampled_rows": sampled_rows,
         "sample_ratio": actual_ratio,
+        "engine": "duckdb",
+        "csv_path": str(path),
     }
 
 
@@ -204,7 +229,7 @@ def compute_conversion_rates(counts: Dict[str, int]) -> pd.DataFrame:
 
 def make_behavior_funnel_figure(
     counts: Dict[str, int],
-    title: str = "用户行为转化漏斗（随机抽样 10%）",
+    title: str = "用户行为转化漏斗（DuckDB 全量扫描）",
 ) -> go.Figure:
     """
     根据行为计数生成 Plotly 漏斗图。
@@ -244,9 +269,9 @@ def build_behavior_funnel(
     title: Optional[str] = None,
 ) -> Tuple[Optional[go.Figure], Dict[str, object]]:
     """
-    一步到位：分块抽样 -> 统计行为次数 -> 生成 Plotly 漏斗图。
+    一步到位：DuckDB 扫描 -> 统计行为次数 -> 生成 Plotly 漏斗图。
 
-    内置异常捕获（文件缺失、内存不足、解析失败等），
+    内置异常捕获（文件缺失、解析失败等），
     返回 ``(fig, meta)``；失败时 ``fig`` 为 None，``meta["error"]`` 为错误提示，
     便于 Streamlit 页面友好展示而不至于崩溃。
 
@@ -258,6 +283,7 @@ def build_behavior_funnel(
         "total_rows": 0,
         "sampled_rows": 0,
         "sample_ratio": 0.0,
+        "engine": None,
         "error": None,
     }
 
@@ -271,7 +297,10 @@ def build_behavior_funnel(
         meta.update(info)
 
         if title is None:
-            title = f"用户行为转化漏斗（分块随机抽样 {info['sample_ratio']:.1%}）"
+            if float(info["sample_ratio"]) >= 0.999:
+                title = "用户行为转化漏斗（DuckDB 全量扫描）"
+            else:
+                title = f"用户行为转化漏斗（DuckDB 抽样 {info['sample_ratio']:.1%}）"
 
         fig = make_behavior_funnel_figure(info["counts"], title=title)
         return fig, meta
@@ -280,7 +309,7 @@ def build_behavior_funnel(
         meta["error"] = str(exc)
         return None, meta
     except MemoryError:
-        meta["error"] = "内存不足：请调小 chunk_size 或 sample_ratio 后重试。"
+        meta["error"] = "内存不足：请将 sample_ratio 调小后重试（DuckDB Bernoulli 抽样）。"
         return None, meta
     except ValueError as exc:
         meta["error"] = f"参数或数据异常：{exc}"
@@ -291,15 +320,17 @@ def build_behavior_funnel(
 
 
 def main() -> None:
-    """命令行演示：抽样统计并保存漏斗图到 output/behavior_funnel.html。"""
+    """命令行演示：DuckDB 扫描并保存漏斗图到 output/behavior_funnel.html。"""
     fig, meta = build_behavior_funnel()
 
     if fig is None:
         print("生成失败：", meta.get("error"))
         return
 
+    print(f"引擎：{meta.get('engine')}")
+    print(f"CSV：{meta.get('csv_path')}")
     print(f"扫描总行数：{meta['total_rows']:,}")
-    print(f"抽样行数：{meta['sampled_rows']:,}（实际抽样比例 {meta['sample_ratio']:.2%}）")
+    print(f"聚合行数：{meta['sampled_rows']:,}（比例 {meta['sample_ratio']:.2%}）")
     print("\n各阶段行为次数与转化率：")
     print(compute_conversion_rates(meta["counts"]).to_string(index=False))
 
