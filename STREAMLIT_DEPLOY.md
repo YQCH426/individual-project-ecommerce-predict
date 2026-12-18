@@ -1,0 +1,36 @@
+# Streamlit Community Cloud 公网部署（本仓库）
+
+仓库已就绪：`app.py`、`requirements.txt`、`fashion_returns_master.csv`（约 5MB）已在 `main`。
+
+> `UserBehavior.csv`（约 3GB）**不**入库。云端行为漏斗页会提示缺文件；避雷页宏观漏斗用 `outputs/tables/stage1_sor_macro_funnel.csv` 仍可展示。
+
+## 1. 登录并新建应用
+
+1. 打开 https://share.streamlit.io/ → **Continue with GitHub** 授权（选可访问本仓库）。
+2. **Create app / New app**，填写：
+
+| 项 | 值 |
+|---|---|
+| Repository | `YQCH426/individual-project-ecommerce-predict` |
+| Branch | `main` |
+| Main file path | `app.py` |
+| App URL（可选） | `yqch426-ecommerce-predict`（被占用则改后缀） |
+
+3. 点 **Deploy**，等 1–3 分钟至 Running。
+
+公网地址形如：`https://yqch426-ecommerce-predict.streamlit.app`
+
+## 2. 配置 Secrets（AI 避雷）
+
+App → **⚙ Settings / Manage app** → **Secrets**，粘贴：
+
+```toml
+DEEPSEEK_API_KEY = "你的密钥"
+```
+
+Save 后重启应用。勿把密钥写进仓库。
+
+## 3. 验收
+
+- 无痕窗口打开公网 URL，侧边栏能选品类、词云/预测可用。
+- 把 URL 写进报告封面与附录 A。
