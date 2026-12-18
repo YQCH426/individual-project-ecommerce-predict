@@ -162,13 +162,21 @@ def make_wordcloud_figure(
 def build_wordcloud_from_csv(
     csv_path: str = CSV_PATH,
     font_path: str = FONT_PATH,
+    category: Optional[str] = None,
 ) -> Tuple[object, Dict[str, int], pd.DataFrame]:
     """
-    一步到位：读 CSV -> 清洗 -> 统计频次 -> 生成词云。
+    一步到位：读 CSV -> 清洗 ->（可选按品类过滤）-> 统计频次 -> 生成词云。
 
-    :return: (matplotlib Figure, 原因频次 dict, 清洗后的 DataFrame)
+    :param category: 英文品类码（如 shoes）；None 表示全库服装/时尚细类
+    :return: (matplotlib Figure, 原因频次 dict, 过滤后的 DataFrame)
     """
     df = load_returns_data(csv_path)
+    if category is not None and str(category).strip():
+        if "category" not in df.columns:
+            raise ValueError("数据缺少 category 列，无法按品类过滤词云")
+        df = df[df["category"].astype(str) == str(category)].copy()
+        if df.empty:
+            raise ValueError(f"品类 `{category}` 无可用退货记录")
     freq = get_return_reason_frequency(df)
     fig = make_wordcloud_figure(freq, font_path=font_path)
     return fig, freq, df

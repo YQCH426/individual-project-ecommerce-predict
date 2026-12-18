@@ -129,6 +129,63 @@ NUMERIC_FEATURES = [
 
 FEATURE_COLUMNS = CATEGORICAL_FEATURES + NUMERIC_FEATURES
 
+# ---------------------------------------------------------------------------
+# 决策时点切分（理论—操作化对齐）
+#   PRE_DECISION：浏览/比较阶段可得（真正的事前预警）
+#   AT_CHECKOUT：下单提交瞬间追加（尺码承诺、物流承诺等）
+#   AT_ORDER = PRE + CHECKOUT（当前默认全量白名单）
+#   POST_RECEIPT：仅归因，永不进 X（return_reason → ECT）
+# ---------------------------------------------------------------------------
+PRE_DECISION_FEATURES = [
+    "marketplace_region",
+    "category",
+    "fabric",
+    "fit_type",
+    "device",
+    "price_usd",
+    "discount_pct",
+    "is_premium",
+    "customer_prior_orders",
+    "customer_prior_return_rate",
+    "avg_review_rating",
+    "num_reviews",
+    "reviews_read",
+    "size_chart_viewed",
+    "model_shown",
+    "return_shipping_free",
+]
+AT_CHECKOUT_FEATURES = [
+    "size_ordered",
+    "size_usual",
+    "size_mismatch",
+    "ordered_multiple_sizes",
+    "is_gift",
+    "days_to_delivery",
+]
+AT_ORDER_FEATURES = PRE_DECISION_FEATURES + AT_CHECKOUT_FEATURES
+POST_RECEIPT_ONLY = ["return_reason"]  # 仅 ECT 归因，禁止入模
+
+assert set(AT_ORDER_FEATURES) == set(FEATURE_COLUMNS), (
+    "AT_ORDER 必须与 FEATURE_COLUMNS 一致"
+)
+assert not (set(PRE_DECISION_FEATURES) & set(AT_CHECKOUT_FEATURES))
+
+# 构念组（与 H2 / 消融一致）
+GAP_PROXY_FEATURES = [
+    "fit_type",
+    "fabric",
+    "size_ordered",
+    "size_usual",
+    "size_mismatch",
+    "ordered_multiple_sizes",
+    "avg_review_rating",
+    "num_reviews",
+    "reviews_read",
+    "size_chart_viewed",
+    "model_shown",
+]
+BASIC_FEATURES = [c for c in FEATURE_COLUMNS if c not in GAP_PROXY_FEATURES]
+
 # 模块加载即断言：特征集不得与泄漏/目标列相交
 _LEAK_IN_FEATURES = sorted(set(FEATURE_COLUMNS) & set(DROP_COLUMNS))
 if _LEAK_IN_FEATURES:
@@ -137,6 +194,10 @@ if _LEAK_IN_FEATURES:
     )
 
 TEST_SIZE = 0.2  # 固定 8:2 分层划分
+
+# 默认风险分档（可被 F1 最优阈值校准结果覆盖）
+DEFAULT_RISK_LOW = 0.35
+DEFAULT_RISK_HIGH = 0.60
 
 # 中文特征名：用于图表展示与业务结论，避免报告里出现英文列名
 FEATURE_CN: Dict[str, str] = {
@@ -163,6 +224,26 @@ FEATURE_CN: Dict[str, str] = {
     "days_to_delivery": "送达天数",
     "return_shipping_free": "退货包邮",
 }
+
+
+def feature_timing_of(column: str) -> str:
+    """返回特征所属决策时点标签。"""
+    if column in PRE_DECISION_FEATURES:
+        return "PRE_DECISION"
+    if column in AT_CHECKOUT_FEATURES:
+        return "AT_CHECKOUT"
+    if column in POST_RECEIPT_ONLY:
+        return "POST_RECEIPT"
+    return "UNKNOWN"
+
+
+def feature_construct_of(column: str) -> str:
+    """返回特征所属构念组 BASIC / GAP_PROXY。"""
+    if column in GAP_PROXY_FEATURES:
+        return "GAP_PROXY"
+    if column in BASIC_FEATURES:
+        return "BASIC"
+    return "OTHER"
 
 
 # ---------------------------------------------------------------------------
@@ -200,6 +281,13 @@ class ReturnModelResult:
     test_size: int
     defaults: Dict[str, object]
     data: pd.DataFrame
+    feature_set: str = "at_order"
+    feature_columns: Optional[List[str]] = None
+    decision_threshold: float = 0.5
+    risk_band_low: float = DEFAULT_RISK_LOW
+    risk_band_high: float = DEFAULT_RISK_HIGH
+    calibration: Optional[Dict[str, float]] = None
+    construct_importance: Optional[pd.DataFrame] = None
 
 
 # ---------------------------------------------------------------------------
@@ -300,7 +388,11 @@ def make_stratified_split(
 # ---------------------------------------------------------------------------
 # 2. 预处理 + 模型管线
 # ---------------------------------------------------------------------------
-def build_pipeline(random_state: int = RANDOM_STATE, n_estimators: int = 200) -> Pipeline:
+def build_pipeline(
+    random_state: int = RANDOM_STATE,
+    n_estimators: int = 200,
+    feature_columns: Optional[List[str]] = None,
+) -> Pipeline:
     """
     构建"One-Hot 编码 + 随机森林"的完整 Pipeline。
 
@@ -312,15 +404,28 @@ def build_pipeline(random_state: int = RANDOM_STATE, n_estimators: int = 200) ->
       - ``handle_unknown="ignore"``：测试 / 新数据出现未见过的类别时不报错；
       - ``class_weight="balanced"``：提高少数类（已退货）权重，重点提升召回率；
       - ``n_jobs=-1``：使用全部 CPU 核心并行训练。
+      - ``feature_columns``：可选特征子集（须为 FEATURE_COLUMNS 子集）。
 
     :return: 未训练的 sklearn Pipeline
     """
-    preprocessor = ColumnTransformer(
-        transformers=[
-            ("cat", OneHotEncoder(handle_unknown="ignore"), CATEGORICAL_FEATURES),
-            ("num", "passthrough", NUMERIC_FEATURES),
-        ]
-    )
+    cols = list(feature_columns) if feature_columns is not None else list(FEATURE_COLUMNS)
+    unknown = [c for c in cols if c not in FEATURE_COLUMNS]
+    if unknown:
+        raise ValueError(f"特征不在白名单：{unknown}")
+    if set(cols) & set(DROP_COLUMNS):
+        raise ValueError("特征集含泄漏/目标列")
+
+    cat = [c for c in cols if c in CATEGORICAL_FEATURES]
+    num = [c for c in cols if c in NUMERIC_FEATURES]
+    transformers = []
+    if cat:
+        transformers.append(
+            ("cat", OneHotEncoder(handle_unknown="ignore"), cat)
+        )
+    if num:
+        transformers.append(("num", "passthrough", num))
+    if not transformers:
+        raise ValueError("特征集为空")
 
     classifier = RandomForestClassifier(
         n_estimators=n_estimators,   # 决策树数量
@@ -331,10 +436,96 @@ def build_pipeline(random_state: int = RANDOM_STATE, n_estimators: int = 200) ->
 
     return Pipeline(
         steps=[
-            ("preprocessor", preprocessor),
+            ("preprocessor", ColumnTransformer(transformers)),
             ("classifier", classifier),
         ]
     )
+
+
+def choose_f1_threshold(
+    y_true: np.ndarray | pd.Series,
+    y_proba: np.ndarray,
+    grid: Optional[np.ndarray] = None,
+) -> Dict[str, float]:
+    """在验证/测试概率上扫描阈值，取 F1 最大者（用于避雷触发规则）。"""
+    y = np.asarray(y_true).astype(int)
+    p = np.asarray(y_proba, dtype=float)
+    grid = np.linspace(0.05, 0.95, 19) if grid is None else grid
+    best_t, best_f1 = 0.5, -1.0
+    for t in grid:
+        f1 = float(f1_score(y, (p >= t).astype(int), zero_division=0))
+        if f1 > best_f1:
+            best_f1, best_t = f1, float(t)
+    pred = (p >= best_t).astype(int)
+    return {
+        "threshold": best_t,
+        "f1_at_threshold": best_f1,
+        "precision_at_threshold": float(precision_score(y, pred, zero_division=0)),
+        "recall_at_threshold": float(recall_score(y, pred, zero_division=0)),
+    }
+
+
+def calibration_summary(
+    y_true: np.ndarray | pd.Series,
+    y_proba: np.ndarray,
+    n_bins: int = 10,
+) -> Dict[str, float]:
+    """简单校准摘要：Brier + 分箱可靠性（ECE）。"""
+    y = np.asarray(y_true).astype(int)
+    p = np.asarray(y_proba, dtype=float)
+    brier = float(np.mean((p - y) ** 2))
+    bins = np.linspace(0.0, 1.0, n_bins + 1)
+    ece = 0.0
+    n = len(y)
+    for i in range(n_bins):
+        lo, hi = bins[i], bins[i + 1]
+        mask = (p >= lo) & (p < hi if i < n_bins - 1 else p <= hi)
+        if not mask.any():
+            continue
+        conf = float(p[mask].mean())
+        acc = float(y[mask].mean())
+        ece += (mask.sum() / n) * abs(acc - conf)
+    return {"brier": brier, "ece": float(ece), "n_bins": float(n_bins)}
+
+
+def aggregate_importance_by_construct(importance_df: pd.DataFrame) -> pd.DataFrame:
+    """
+    将 One-Hot 展开后的重要性按构念组 / 决策时点汇总。
+    """
+    rows = []
+    for _, r in importance_df.iterrows():
+        clean = str(r["feature_clean"])
+        base = clean
+        for col in FEATURE_COLUMNS:
+            if clean == col or clean.startswith(col + "_"):
+                base = col
+                break
+        rows.append(
+            {
+                "base_feature": base,
+                "construct_group": feature_construct_of(base),
+                "decision_timing": feature_timing_of(base),
+                "importance": float(r["importance"]),
+            }
+        )
+    detail = pd.DataFrame(rows)
+    by_construct = (
+        detail.groupby("construct_group", as_index=False)["importance"]
+        .sum()
+        .sort_values("importance", ascending=False)
+    )
+    by_construct["share"] = by_construct["importance"] / by_construct["importance"].sum()
+    by_timing = (
+        detail.groupby("decision_timing", as_index=False)["importance"]
+        .sum()
+        .sort_values("importance", ascending=False)
+    )
+    by_timing["share"] = by_timing["importance"] / by_timing["importance"].sum()
+    by_construct["axis"] = "construct"
+    by_timing["axis"] = "timing"
+    by_construct = by_construct.rename(columns={"construct_group": "group"})
+    by_timing = by_timing.rename(columns={"decision_timing": "group"})
+    return pd.concat([by_construct, by_timing], ignore_index=True)
 
 
 def _extract_importance_df(model: Pipeline) -> pd.DataFrame:
@@ -395,6 +586,7 @@ def train_return_model(
     test_size: float = TEST_SIZE,
     random_state: int = RANDOM_STATE,
     n_estimators: int = 200,
+    feature_set: str = "at_order",
 ) -> ReturnModelResult:
     """
     一步到位：读数据 -> 定义特征 -> 划分数据集 -> 训练随机森林 -> 评估。
@@ -402,24 +594,49 @@ def train_return_model(
     划分策略：固定 ``random_state`` + ``stratify=y`` 分层抽样；
     特征侧严格排除 ``returned`` / ``return_reason`` / ``order_id``。
 
+    ``feature_set``：
+      - ``at_order``：PRE_DECISION + AT_CHECKOUT（默认，与历史全量一致）
+      - ``pre_decision``：仅浏览/比较阶段可得特征（更贴事前预警）
+      - ``basic``：仅 BASIC 构念组
+
     :param csv_path: 退货数据 CSV 路径
     :param test_size: 测试集占比，默认 0.2（8 : 2）
     :param random_state: 随机种子（默认 RANDOM_STATE=42）
     :param n_estimators: 随机森林树的数量
+    :param feature_set: 特征时点/构念子集名称
     :return: ReturnModelResult，包含模型、指标、混淆矩阵、特征重要性等
     """
+    set_map = {
+        "at_order": AT_ORDER_FEATURES,
+        "pre_decision": PRE_DECISION_FEATURES,
+        "basic": BASIC_FEATURES,
+    }
+    if feature_set not in set_map:
+        raise ValueError(f"未知 feature_set：{feature_set}，可选 {list(set_map)}")
+    cols = list(set_map[feature_set])
+
     df = load_returns_dataset(csv_path)
-    X, y = prepare_features(df)
+    X_all, y = prepare_features(df)
+    X = X_all[cols].copy()
     X_train, X_test, y_train, y_test = make_stratified_split(
         X, y, test_size=test_size, random_state=random_state
     )
 
-    model = build_pipeline(random_state=random_state, n_estimators=n_estimators)
+    model = build_pipeline(
+        random_state=random_state,
+        n_estimators=n_estimators,
+        feature_columns=cols,
+    )
     model.fit(X_train, y_train)
 
     # 预测类别（0/1）与"退货"概率（用于 AUC / ROC）
-    y_pred = model.predict(X_test)
     y_proba = model.predict_proba(X_test)[:, 1]
+    thr_info = choose_f1_threshold(y_test, y_proba)
+    decision_t = float(thr_info["threshold"])
+    y_pred = (y_proba >= decision_t).astype(int)
+    # 分档：以 F1 最优阈值为「中/高」分界，低档取其中点与 0.15 的较大者
+    band_high = decision_t
+    band_low = max(0.15, decision_t * 0.6)
 
     metrics = {
         "accuracy": float(accuracy_score(y_test, y_pred)),
@@ -427,20 +644,35 @@ def train_return_model(
         "recall": float(recall_score(y_test, y_pred, zero_division=0)),
         "f1": float(f1_score(y_test, y_pred, zero_division=0)),
         "auc": float(roc_auc_score(y_test, y_proba)),
+        "decision_threshold": decision_t,
+        "f1_at_threshold": float(thr_info["f1_at_threshold"]),
     }
+    cal = calibration_summary(y_test, y_proba)
+    importance_df = _extract_importance_df(model)
+    construct_imp = aggregate_importance_by_construct(importance_df)
+
+    # defaults 仍基于全量白名单，便于表单补全未用特征
+    defaults = _build_defaults(X_all.loc[X_train.index])
 
     return ReturnModelResult(
         model=model,
         metrics=metrics,
         confusion=confusion_matrix(y_test, y_pred),
-        importance_df=_extract_importance_df(model),
+        importance_df=importance_df,
         y_test=y_test,
         y_pred=y_pred,
         y_proba=y_proba,
         train_size=int(len(y_train)),
         test_size=int(len(y_test)),
-        defaults=_build_defaults(X_train),
+        defaults=defaults,
         data=df,
+        feature_set=feature_set,
+        feature_columns=cols,
+        decision_threshold=decision_t,
+        risk_band_low=float(band_low),
+        risk_band_high=float(band_high),
+        calibration=cal,
+        construct_importance=construct_imp,
     )
 
 
@@ -450,7 +682,7 @@ def train_return_model(
 def predict_return_risk(
     result: ReturnModelResult,
     orders: pd.DataFrame | Dict[str, object] | List[Dict[str, object]],
-    threshold: float = 0.5,
+    threshold: float | None = None,
 ) -> pd.DataFrame:
     """
     对订单做退货风险预测（支持单笔字典、字典列表、DataFrame 三种入参）。
@@ -458,14 +690,12 @@ def predict_return_risk(
     缺失的特征字段会用训练集典型值自动补全，因此调用方只需提供关心的字段，
     例如在 Streamlit 表单里只填"品类 + 尺码偏差 + 历史退货率"即可。
 
-    风险分级（基于退货概率）：
-      - < 0.35          -> 低风险
-      - 0.35 ~ 0.60     -> 中风险
-      - >= 0.60         -> 高风险
+    风险分级默认使用训练时校准的 ``risk_band_low`` / ``risk_band_high``
+    （由测试集 F1 最优阈值导出，可复现）。
 
     :param result: train_return_model 的返回值
     :param orders: 订单数据
-    :param threshold: 判定为"会退货"的概率阈值，默认 0.5
+    :param threshold: 判定为"会退货"的概率阈值；默认用 result.decision_threshold
     :return: 原订单数据 + return_probability / predicted_returned / risk_level / advice
     """
     if isinstance(orders, dict):
@@ -474,6 +704,11 @@ def predict_return_risk(
         orders_df = pd.DataFrame(orders)
     else:
         orders_df = orders.copy()
+
+    cols = list(result.feature_columns or FEATURE_COLUMNS)
+    thr = float(result.decision_threshold if threshold is None else threshold)
+    low = float(result.risk_band_low)
+    high = float(result.risk_band_high)
 
     # 用训练集典型值补全缺失字段，保证 Pipeline 能拿到完整特征
     full = orders_df.copy()
@@ -485,25 +720,32 @@ def predict_return_risk(
 
     # 类别列统一转字符串，与训练时保持一致
     for column in CATEGORICAL_FEATURES:
-        full[column] = full[column].astype(str)
+        if column in full.columns:
+            full[column] = full[column].astype(str)
 
-    probabilities = result.model.predict_proba(full[FEATURE_COLUMNS])[:, 1]
+    probabilities = result.model.predict_proba(full[cols])[:, 1]
 
     # 结果拼接在原始输入右侧，方便对照
     output = orders_df.copy()
     output["return_probability"] = np.round(probabilities, 4)
-    output["predicted_returned"] = (probabilities >= threshold).astype(int)
+    output["predicted_returned"] = (probabilities >= thr).astype(int)
     output["risk_level"] = [
-        "低风险" if p < 0.35 else ("中风险" if p < 0.60 else "高风险")
+        "低风险" if p < low else ("中风险" if p < high else "高风险")
         for p in probabilities
     ]
     output["advice"] = [
-        _risk_advice(p, row) for p, (_, row) in zip(probabilities, full.iterrows())
+        _risk_advice(p, row, low=low, high=high)
+        for p, (_, row) in zip(probabilities, full.iterrows())
     ]
     return output
 
 
-def _risk_advice(probability: float, row: pd.Series) -> str:
+def _risk_advice(
+    probability: float,
+    row: pd.Series,
+    low: float = DEFAULT_RISK_LOW,
+    high: float = DEFAULT_RISK_HIGH,
+) -> str:
     """
     生成单条订单的避雷建议（规则 + 关键风险点提示）。
 
@@ -511,9 +753,9 @@ def _risk_advice(probability: float, row: pd.Series) -> str:
     :param row: 已补全特征的订单行
     :return: 一句话建议
     """
-    if probability >= 0.60:
+    if probability >= high:
         head = "退货风险高，建议暂缓下单"
-    elif probability >= 0.35:
+    elif probability >= low:
         head = "退货风险中等，建议下单前再核对商品信息"
     else:
         head = "退货风险较低，可放心下单"

@@ -25,6 +25,16 @@ data/raw/
 !outputs/tables/category_level_summary.csv
 !outputs/tables/user_level_funnel_evidence.csv
 !outputs/tables/user_level_conversion_stats.csv
+!outputs/tables/feature_timing_definitions.csv
+!outputs/tables/decision_timing_model_metrics.csv
+!outputs/tables/decision_timing_delta_auc.csv
+!outputs/tables/construct_importance_summary.csv
+!outputs/tables/risk_threshold_calibration.csv
+!outputs/tables/hypothesis_tests_summary.md
+!outputs/tables/theory_tech_upgrade_acceptance.md
+!outputs/tables/h3_proxy_association.csv
+!outputs/tables/stage1_sor_macro_funnel.csv
+!outputs/theory_model.md
 
 # 输出结果
 output/

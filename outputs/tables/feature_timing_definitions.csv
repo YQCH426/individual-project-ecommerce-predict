@@ -1,0 +1,24 @@
+feature,feature_cn,decision_timing,construct_group,in_model_X
+marketplace_region,市场地区,PRE_DECISION,BASIC,True
+category,商品品类,PRE_DECISION,BASIC,True
+fabric,面料,PRE_DECISION,GAP_PROXY,True
+fit_type,版型,PRE_DECISION,GAP_PROXY,True
+device,下单设备,PRE_DECISION,BASIC,True
+price_usd,价格,PRE_DECISION,BASIC,True
+discount_pct,折扣比例,PRE_DECISION,BASIC,True
+is_premium,是否精选商品,PRE_DECISION,BASIC,True
+size_ordered,下单尺码,AT_CHECKOUT,GAP_PROXY,True
+size_usual,平时尺码,AT_CHECKOUT,GAP_PROXY,True
+size_mismatch,尺码偏差,AT_CHECKOUT,GAP_PROXY,True
+ordered_multiple_sizes,一次买多个尺码,AT_CHECKOUT,GAP_PROXY,True
+customer_prior_orders,历史订单数,PRE_DECISION,BASIC,True
+customer_prior_return_rate,历史退货率,PRE_DECISION,BASIC,True
+avg_review_rating,平均评分,PRE_DECISION,GAP_PROXY,True
+num_reviews,评论数,PRE_DECISION,GAP_PROXY,True
+reviews_read,是否阅读评论,PRE_DECISION,GAP_PROXY,True
+size_chart_viewed,是否查看尺码表,PRE_DECISION,GAP_PROXY,True
+model_shown,是否展示模特图,PRE_DECISION,GAP_PROXY,True
+is_gift,是否礼物,AT_CHECKOUT,BASIC,True
+days_to_delivery,送达天数,AT_CHECKOUT,BASIC,True
+return_shipping_free,退货包邮,PRE_DECISION,BASIC,True
+return_reason,退货原因（ECT 归因）,POST_RECEIPT,ATTRIBUTION_ONLY,False
