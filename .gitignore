@@ -10,10 +10,11 @@ venv/
 .ipynb_checkpoints/
 
 # 数据文件（体积大，不入库）
-fashion_returns_master.csv
+# fashion_returns_master.csv 约 5MB：Streamlit Cloud 需要，允许入库
 data_dictionary.csv
 UserBehavior.csv
 *.csv
+!fashion_returns_master.csv
 *.xlsx
 *.parquet
 *.pkl
