@@ -517,11 +517,18 @@ with tab_model:
             )
 
     model_result = None
-    _fs_labels = {
-        "pre_decision": "下单前可得（推荐演示）",
+    # 底层仍是 pre_decision / at_order / basic（与开题时点一致）；仅展示文案分访客/答辩
+    _fs_labels_visitor = {
+        "pre_decision": "下单前可得（推荐）",
         "at_order": "含下单瞬间尺码等",
         "basic": "基线（无落差代理）",
     }
+    _fs_labels_defense = {
+        "pre_decision": "pre_decision · 浏览/比较阶段（事前预警）",
+        "at_order": "at_order · 下单瞬间全量（含尺码偏差等）",
+        "basic": "basic · 无落差代理基线",
+    }
+    _fs_labels = _fs_labels_defense if defense_mode else _fs_labels_visitor
     if not HAS_FASHION_CSV:
         st.error(
             "未找到 `fashion_returns_master.csv`，本页暂不可用。"
@@ -529,13 +536,21 @@ with tab_model:
         )
     else:
         feature_set_ui = st.radio(
-            "用哪一类信息做预测",
+            "特征集合（理论对齐）" if defense_mode else "用哪一类信息做预测",
             options=["pre_decision", "at_order", "basic"],
             index=0,
             horizontal=True,
             format_func=lambda x: _fs_labels.get(x, x),
-            help="答辩对齐：pre_decision / at_order / basic。",
+            help=(
+                "底层键不变：pre_decision / at_order / basic。"
+                "与 return_model 决策时点白名单一致。"
+            ),
         )
+        if defense_mode:
+            st.caption(
+                "三个选项的**程序键名**仍是 `pre_decision` · `at_order` · `basic`"
+                "（仅展示文案做人话翻译，模型与验收口径未改）。"
+            )
         if st.button("▶ 加载模型", type="primary", key="train_rf_btn"):
             st.session_state["rf_train_requested"] = feature_set_ui
         want = st.session_state.get("rf_train_requested")
