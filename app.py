@@ -1,28 +1,35 @@
 from pathlib import Path
 import importlib
 import json
+import os
 import sys
 
 import streamlit as st
+
+# 必须在任何其它 st.* 之前
+st.set_page_config(page_title="电商消费避雷透视镜", page_icon="🛒", layout="wide")
+
 import pandas as pd
 import plotly.express as px
-from wordcloud import WordCloud
 import matplotlib.pyplot as plt
 import jieba
 from openai import OpenAI
 
+# Cloud 路径通常在 /mount/src/...；云端禁用 importlib.reload，避免启动异常
+_IS_CLOUD = Path("/mount/src").exists() or bool(
+    os.environ.get("STREAMLIT_SHARING_MODE")
+)
+
 
 def _load_local(mod_name: str):
-    """
-    强制重新加载项目内模块，避免 Streamlit 热重载后仍用内存里的旧函数签名
-    （历史上多次出现：源码已改 category=，页面仍报 unexpected keyword）。
-    """
+    """本地可 reload 防缓存旧签名；Cloud 只用普通 import。"""
+    if _IS_CLOUD:
+        return importlib.import_module(mod_name)
     if mod_name in sys.modules:
         return importlib.reload(sys.modules[mod_name])
     return importlib.import_module(mod_name)
 
 
-# 本地模块一律经 reload，保证与磁盘源码一致
 _behavior_funnel = _load_local("behavior_funnel")
 build_behavior_funnel = _behavior_funnel.build_behavior_funnel
 compute_conversion_rates = _behavior_funnel.compute_conversion_rates
@@ -65,8 +72,6 @@ CATEGORY_CN = {
     "lingerie": "内衣",
 }
 
-st.set_page_config(page_title="电商消费避雷透视镜", page_icon="🛒", layout="wide")
-
 
 def category_label(code: str) -> str:
     """英文品类码转中文展示名；未知码原样返回。"""
@@ -89,25 +94,35 @@ def load_fashion_category_options(csv_path: str = str(FASHION_RETURNS_CSV)) -> l
     return sorted(categories)
 
 
-@st.cache_resource(ttl=0, show_spinner=False)
+@st.cache_resource(show_spinner=False)
 def load_behavior_funnel_cached(random_state: int = 42):
-    """
-    缓存天池 UserBehavior 的 DuckDB 扫描漏斗结果。
-
-    ttl=0：缓存立即过期；random_state 作为缓存键，配合“重新扫描”按钮强制再跑。
-    """
+    """缓存行为漏斗；Cloud 无大文件时内部自动离线降级。"""
     return build_behavior_funnel(random_state=random_state)
 
 
-@st.cache_resource(ttl=0, show_spinner=False)
+@st.cache_resource(show_spinner="正在训练随机森林（仅首次）...")
 def load_return_model_cached(feature_set: str = "at_order"):
     """
-    缓存随机森林训练结果。
-
-    feature_set: at_order（默认全量） / pre_decision（事前预警） / basic
-    ttl=0：缓存条目立即过期；feature_set 作为缓存键。
+    持久缓存随机森林。禁用 ttl=0：所有 tab 每次 rerun 都会执行本页代码，
+    否则 Cloud 反复训练超时 → “Oh no. Error running app.”
     """
-    return train_return_model(feature_set=feature_set)
+    n_est = 80 if _IS_CLOUD else 200
+    return train_return_model(feature_set=feature_set, n_estimators=n_est)
+
+
+@st.cache_data(show_spinner=False)
+def load_reason_freq_cached(category_code: str):
+    """按品类缓存退货原因频次（可序列化）；词云图在外部生成。"""
+    ra = _load_local("returns_analysis")
+    returns_df = ra.load_returns_data()
+    if category_code:
+        returns_df = returns_df[
+            returns_df["category"].astype(str) == str(category_code)
+        ].copy()
+    if returns_df.empty:
+        raise ValueError(f"品类 `{category_code}` 无可用退货记录")
+    reason_freq = ra.get_return_reason_frequency(returns_df)
+    return reason_freq, int(len(returns_df))
 
 
 st.title("🛒 电商消费避雷数据分析与 AI 可视化平台")
@@ -256,25 +271,18 @@ with tab_avoidance:
         "原始表本身不含男装/美妆/数码，故无法展示这几类）。"
     )
 
-    # 品类过滤在 app 内完成（不依赖旧版 build_wordcloud_from_csv 的 keyword），
-    # 并每次 reload returns_analysis，杜绝 Streamlit 旧模块缓存。
     try:
+        if not category:
+            raise FileNotFoundError("未选择品类")
+        reason_freq, n_rows = load_reason_freq_cached(str(category))
         ra = _load_local("returns_analysis")
-        returns_df = ra.load_returns_data()
-        if category:
-            returns_df = returns_df[
-                returns_df["category"].astype(str) == str(category)
-            ].copy()
-        if returns_df.empty:
-            raise ValueError(f"品类 `{category}` 无可用退货记录")
-        reason_freq = ra.get_return_reason_frequency(returns_df)
         fig_wc = ra.make_wordcloud_figure(reason_freq)
         st.pyplot(fig_wc)
+        plt.close(fig_wc)
         st.caption(
-            f"样本：`{category}` · {category_cn} · {len(returns_df):,} 行；"
+            f"样本：`{category}` · {category_cn} · {n_rows:,} 行；"
             "切换侧边栏品类后词云与频次表会更新。"
         )
-
         with st.expander("查看退货原因频次明细"):
             freq_table = sorted(
                 reason_freq.items(), key=lambda item: item[1], reverse=True
@@ -502,12 +510,12 @@ with tab_model:
         """
     )
 
+    model_result = None
     if not HAS_FASHION_CSV:
         st.error(
             "**退货预测降级**：未找到 `fashion_returns_master.csv`。"
             "请确认仓库根目录含该文件并已 Deploy 最新 `main`。"
         )
-        model_result = None
     else:
         feature_set_ui = st.radio(
             "特征集合（理论对齐）",
@@ -516,15 +524,19 @@ with tab_model:
             horizontal=True,
             help="事前预警推荐 pre_decision；at_order 含尺码偏差等下单瞬间字段；basic 为无落差代理基线。",
         )
-        try:
-            with st.spinner("正在训练随机森林模型（首次约需数秒）..."):
-                model_result = load_return_model_cached(feature_set_ui)
-        except FileNotFoundError:
-            model_result = None
-            st.info("提示：未找到 fashion_returns_master.csv，退货预测模块暂不可用。")
-        except Exception as exc:  # 兜底：避免训练异常导致整页崩溃
-            model_result = None
-            st.warning(f"模型训练失败：{exc}")
+        # 重要：所有 tab 每次 rerun 都会执行；必须按钮触发，否则 Cloud 一打开就训练并超时崩溃
+        if st.button("▶ 加载 / 训练模型", type="primary", key="train_rf_btn"):
+            st.session_state["rf_train_requested"] = feature_set_ui
+        want = st.session_state.get("rf_train_requested")
+        if want:
+            try:
+                model_result = load_return_model_cached(str(want))
+            except FileNotFoundError:
+                st.info("提示：未找到 fashion_returns_master.csv，退货预测模块暂不可用。")
+            except Exception as exc:  # 兜底：避免训练异常导致整页崩溃
+                st.warning(f"模型训练失败：{exc}")
+        else:
+            st.info("点击上方按钮后再训练，避免云端一进页面就超时。")
 
     if model_result is not None:
         metrics = model_result.metrics
