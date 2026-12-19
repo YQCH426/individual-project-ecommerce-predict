@@ -125,8 +125,8 @@ def load_reason_freq_cached(category_code: str):
     return reason_freq, int(len(returns_df))
 
 
-st.title("🛒 电商消费避雷数据分析与 AI 可视化平台")
-st.markdown("基于真实行为与售后数据，打破信息不对称。")
+st.title("🛒 电商消费避雷透视镜")
+st.markdown("选一个服装品类，看清**为什么容易退**，并得到**下单前避雷建议**。")
 
 # ---------- 数据可用性（Cloud 无大 CSV 时自动降级） ----------
 HAS_FASHION_CSV = FASHION_RETURNS_CSV.exists()
@@ -134,232 +134,179 @@ HAS_USER_BEHAVIOR_CSV = user_behavior_csv_available()
 HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 
-st.info(
-    "**页面展示范围**\n\n"
-    "- **退货侧**（避雷分析 / 退货预测）：聚焦 `fashion_returns_master.csv` 的**服装/时尚**细类"
-    "（连衣裙/裙装、裤装、鞋靴等 10 类），**不含男装、美妆、数码**。\n"
-    "- **行为侧**（宏观漏斗页）：`UserBehavior.csv` 仅有匿名数字 `category_id`（约 9,439 个），"
-    "展示为**匿名品类宏观漏斗**；无中文品类名、**不与**退货侧服装细类强行对齐。"
-)
-
-if CLOUD_DEGRADED:
-    _deg_bits = []
-    if HAS_FASHION_CSV:
-        _deg_bits.append("退货/预测：**完整**（已加载 fashion CSV）")
-    else:
-        _deg_bits.append("退货/预测：**降级**（缺 fashion_returns_master.csv，词云与建模不可用）")
-    if HAS_USER_BEHAVIOR_CSV:
-        _deg_bits.append("行为漏斗：**完整**（DuckDB 扫描 UserBehavior）")
-    elif HAS_OFFLINE_FUNNEL:
-        _deg_bits.append(
-            "行为漏斗：**Cloud 降级**（无 3GB UserBehavior，改用入库汇总表 "
-            "`stage1_sor_macro_funnel.csv`，数字与全量一致）"
-        )
-    else:
-        _deg_bits.append("行为漏斗：**不可用**（既无 UserBehavior 也无离线汇总表）")
-    st.warning("**运行环境数据模式**\n\n- " + "\n- ".join(_deg_bits))
-
 # ================= 侧边栏 =================
-st.sidebar.header("筛选条件（退货/时尚侧）")
+st.sidebar.header("① 先选品类")
 fashion_categories = load_fashion_category_options()
 if fashion_categories:
     category = st.sidebar.selectbox(
-        "选择服装/时尚品类",
+        "服装 / 时尚细类",
         fashion_categories,
         format_func=category_label,
+        help="只影响：退货词云、AI 建议。不影响「购买转化」页的平台总漏斗。",
     )
     category_cn = category_label(category)
-    st.sidebar.caption(f"英文原值：`{category}` → 显示：{category_cn}")
 else:
     category = None
     category_cn = "（未加载到退货品类）"
     st.sidebar.warning("未找到 fashion_returns_master.csv，品类筛选暂不可用。")
-st.sidebar.caption(
-    "退货侧按服装/时尚细类筛选；行为侧页为匿名品类宏观漏斗，不按中文品类筛选。"
+
+st.sidebar.divider()
+st.sidebar.header("显示模式")
+defense_mode = st.sidebar.toggle(
+    "答辩 / 研究细节",
+    value=False,
+    help="关闭=访客易读；打开=展示数据边界、指标口径、JSON 校验等全部分析成果。",
+)
+st.sidebar.caption("默认关闭即可浏览；老师/答辩时再打开细节。")
+
+# 30 秒导览（访客默认可见）
+st.success(
+    f"**30 秒怎么看**：① 左侧选品类（当前 **{category_cn}**）→ "
+    "② 本页看退货原因与 AI 建议 → "
+    "③ 想看平台整体转化 / 预测模型 / 假设检验，再点上方其他页签。"
 )
 
-# ================= 顶部标签页 =================
+if defense_mode:
+    with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
+        st.markdown(
+            "- **退货侧**（词云 / AI / 预测）：`fashion_returns_master.csv` 服装/时尚 10 细类；"
+            "**不含**男装、美妆、数码。\n"
+            "- **行为侧**（购买转化页）：匿名 `category_id` 宏观漏斗，**不与**服装细类硬对齐。\n"
+            "- 侧边栏品类**只**驱动退货侧模块；转化漏斗数字不变是预期行为。"
+        )
+        if CLOUD_DEGRADED:
+            _deg_bits = []
+            if HAS_FASHION_CSV:
+                _deg_bits.append("退货/预测：**完整**")
+            else:
+                _deg_bits.append("退货/预测：**降级**（缺 fashion CSV）")
+            if HAS_USER_BEHAVIOR_CSV:
+                _deg_bits.append("行为漏斗：**完整**（DuckDB）")
+            elif HAS_OFFLINE_FUNNEL:
+                _deg_bits.append("行为漏斗：**Cloud 离线汇总**（与全量数字一致）")
+            else:
+                _deg_bits.append("行为漏斗：**不可用**")
+            st.warning("运行环境：\n\n- " + "\n- ".join(_deg_bits))
+elif CLOUD_DEGRADED and not HAS_FASHION_CSV:
+    st.warning("退货数据未加载，词云与预测暂不可用。")
+
+# ================= 顶部标签页（人话命名；分析模块一个不删） =================
 tab_avoidance, tab_behavior, tab_model, tab_theory = st.tabs(
     [
-        "🛒 电商避雷分析",
-        "📊 匿名品类ID宏观漏斗",
-        "🤖 退货预测建模",
-        "📐 理论验收",
+        "① 避雷建议",
+        "② 购买转化",
+        "③ 退货风险预测",
+        "④ 研究说明",
     ]
 )
 
 # ===========================================================================
-# 标签页一：原有电商避雷分析
-# 说明：以下模块一/二/三为原有代码，仅整体缩进放入标签页，业务逻辑保持不变。
+# 标签页一：避雷建议（词云 + AI 优先；宏观漏斗收到底部，成果不删）
 # ===========================================================================
 with tab_avoidance:
-    st.caption(
-        "**范围**：退货侧 · 服装/时尚细类归因。"
-        "下方漏斗为行为侧**匿名宏观**真实汇总，**不会**随所选服装品类变化"
-        "（两套数据无法按中文品类对齐）。"
-    )
+    st.header(f"当前品类：{category_cn}")
+    st.caption("换左侧品类后，下面的词云与 AI 建议会跟着变。")
 
-    # ================= 模块一：事前预警 =================
-    st.header("1. 事前预警：高弃单率雷达")
-    st.write(
-        f"当前退货归因品类：**{category_cn}**"
-        + (f"（`{category}`）" if category else "")
-        + "。漏斗数字来自 UserBehavior 全库宏观，与该服装细类**无对应关系**。"
-    )
-
-    # 真实宏观漏斗：优先读离线汇总表；否则 DuckDB 全量扫描（默认 sample_ratio=1）
-    _macro_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
-    if _macro_csv.exists():
-        _macro = pd.read_csv(_macro_csv)
-        funnel_data = dict(
-            number=_macro["count"].astype(int).tolist(),
-            stage=[
-                f"{r.stage_cn} ({r.stage_en})"
-                for r in _macro.itertuples()
-            ],
-        )
-        _funnel_note = (
-            f"数据来源：`stage1_sor_macro_funnel.csv`（DuckDB 全量聚合落盘）。"
-            f"加购→购买弃单率约 "
-            f"{float(_macro.loc[_macro['stage_en']=='buy', 'abandon_vs_prev'].iloc[0]):.1%}。"
-        )
-    else:
-        _fig_b, _meta_b = load_behavior_funnel_cached(
-            st.session_state.get("behavior_random_state", 42)
-        )
-        if _fig_b is not None and _meta_b.get("counts"):
-            _order = ["pv", "cart", "fav", "buy"]
-            _labels = {
-                "pv": "浏览 (pv)",
-                "cart": "加购 (cart)",
-                "fav": "收藏 (fav)",
-                "buy": "购买 (buy)",
-            }
-            funnel_data = dict(
-                number=[int(_meta_b["counts"].get(k, 0)) for k in _order],
-                stage=[_labels[k] for k in _order],
-            )
-            _funnel_note = (
-                f"DuckDB 扫描行数 {_meta_b.get('total_rows', 0):,}，"
-                f"覆盖 {_meta_b.get('sample_ratio', 0):.0%}（1=全量，非抽样估计）。"
-            )
-        else:
-            funnel_data = None
-            _funnel_note = _meta_b.get("error", "行为漏斗暂不可用")
-
-    if funnel_data is not None:
-        fig_funnel = px.funnel(
-            funnel_data,
-            x="number",
-            y="stage",
-            title="匿名品类宏观购买转化漏斗（全库，与侧边栏服装品类无关）",
-        )
-        st.plotly_chart(fig_funnel, use_container_width=True)
-        st.caption(_funnel_note)
-        st.info(
-            "换侧边栏「连衣裙/裤装/…」时数字不变是**预期行为**："
-            "行为数据只有匿名 `category_id`，不能拆成该服装细类的专属漏斗。"
-            "品类差异请看下方退货词云 / AI 建议 / 理论验收页。"
-        )
-    else:
-        st.warning(_funnel_note)
-
-    # ================= 模块二：事后实锤 =================
-    st.header("2. 事后实锤：退货原因高频词")
-    st.write(
-        f"基于 **{category_cn}** 退货订单统计（数据源仅含服装/时尚 10 细类，"
-        "原始表本身不含男装/美妆/数码，故无法展示这几类）。"
-    )
-
+    # ---------- ① 退货原因（访客第一眼） ----------
+    st.subheader("退货原因：大家为什么退")
     try:
         if not category:
             raise FileNotFoundError("未选择品类")
         reason_freq, n_rows = load_reason_freq_cached(str(category))
         ra = _load_local("returns_analysis")
+        freq_sorted = sorted(
+            reason_freq.items(), key=lambda item: item[1], reverse=True
+        )
+        if freq_sorted:
+            top_reason, top_n = freq_sorted[0]
+            st.info(
+                f"**一句话**：在 **{category_cn}** 的退货里，最常见原因是 **「{top_reason}」**"
+                f"（约 {top_n} 次提及，基于 {n_rows:,} 条退货记录）。"
+            )
         fig_wc = ra.make_wordcloud_figure(reason_freq)
         st.pyplot(fig_wc)
         plt.close(fig_wc)
-        st.caption(
-            f"样本：`{category}` · {category_cn} · {n_rows:,} 行；"
-            "切换侧边栏品类后词云与频次表会更新。"
-        )
-        with st.expander("查看退货原因频次明细"):
-            freq_table = sorted(
-                reason_freq.items(), key=lambda item: item[1], reverse=True
-            )
+        with st.expander("退货原因频次明细", expanded=defense_mode):
             st.dataframe(
-                pd.DataFrame(freq_table, columns=["退货原因", "出现次数"]),
+                pd.DataFrame(freq_sorted, columns=["退货原因", "出现次数"]),
                 use_container_width=True,
             )
+            if defense_mode:
+                st.caption(
+                    f"样本键：`{category}` · 服装/时尚 10 细类；不含男装/美妆/数码。"
+                )
     except FileNotFoundError:
-        st.info("提示：未找到 fashion_returns_master.csv，本次跳过词云图展示。")
+        st.info("未找到退货数据文件，跳过词云。")
     except Exception as e:
         st.warning(f"词云图生成失败：{e}")
 
-    # ================= 模块三：AI 智能导购 =================
-    st.header("3. AI 智能避雷导购")
-    st.write(
-        "输入为**结构化证据**；模型须区分**事前预警**与**事后归因**，"
-        "并只输出固定 JSON 字段：`pre_purchase_risk`、`post_purchase_disconfirmation`、"
-        "`suggestion`、`evidence_used`。"
-    )
+    st.divider()
+
+    # ---------- ② AI 避雷 ----------
+    st.subheader("AI 避雷建议")
+    st.caption("基于上方品类证据生成：下单前要注意什么、收到货后常见落差是什么。")
 
     evidence = build_structured_evidence(category)
     evidence_df = evidence_to_display_rows(evidence)
-    st.subheader("结构化证据（写入 Prompt）")
-    st.dataframe(evidence_df, use_container_width=True, hide_index=True)
     prompt = format_structured_prompt(evidence)
-    with st.expander("查看将发送给模型的 Prompt"):
-        st.code(prompt, language="markdown")
+
+    with st.expander("查看本条建议依据的证据表", expanded=defense_mode):
+        st.dataframe(evidence_df, use_container_width=True, hide_index=True)
+        if defense_mode:
+            st.markdown("**将发送给模型的 Prompt**")
+            st.code(prompt, language="markdown")
 
     def _render_advice_result(result: dict, title: str) -> None:
         data = result.get("data") or {}
         st.markdown(f"**{title}**")
         mode = result.get("fallback_mode", "none")
-        if result.get("ok"):
-            st.caption("格式校验：通过")
-        elif mode == "soft_patch":
-            st.warning("格式校验未完全通过，已**软修补**缺失字段（保留模型有效内容）。")
-        else:
-            st.error("格式校验失败，已启用**失败回退模板**（证据驱动）。")
+        if defense_mode:
+            if result.get("ok"):
+                st.caption("格式校验：通过")
+            elif mode == "soft_patch":
+                st.warning("格式校验未完全通过，已软修补缺失字段。")
+            else:
+                st.error("格式校验失败，已启用失败回退模板（证据驱动）。")
 
         c1, c2 = st.columns(2)
         with c1:
-            st.markdown("**事前预警** `pre_purchase_risk`")
+            st.markdown("**下单前风险**")
             st.info(data.get("pre_purchase_risk") or "（空）")
         with c2:
-            st.markdown("**事后归因** `post_purchase_disconfirmation`")
+            st.markdown("**到手后常见落差**")
             st.warning(data.get("post_purchase_disconfirmation") or "（空）")
-        st.markdown("**建议** `suggestion`")
+        st.markdown("**可执行建议**")
         for i, tip in enumerate(data.get("suggestion") or [], start=1):
             st.write(f"{i}. {tip}")
-        st.markdown("**所用证据** `evidence_used`")
-        st.write(", ".join(data.get("evidence_used") or []) or "—")
-        with st.expander("校验详情 / JSON"):
-            st.write(
-                {
-                    "ok": result.get("ok"),
-                    "used_fallback": result.get("used_fallback"),
-                    "fallback_mode": mode,
-                    "problems": result.get("problems") or [],
-                }
-            )
-            st.code(json.dumps(data, ensure_ascii=False, indent=2), language="json")
-            if result.get("raw_preview") and mode != "none":
-                st.caption("模型原始输出预览：")
-                st.code(result.get("raw_preview") or "", language="text")
+        if defense_mode:
+            st.markdown("**所用证据** `evidence_used`")
+            st.write(", ".join(data.get("evidence_used") or []) or "—")
+            with st.expander("校验详情 / JSON"):
+                st.write(
+                    {
+                        "ok": result.get("ok"),
+                        "used_fallback": result.get("used_fallback"),
+                        "fallback_mode": mode,
+                        "problems": result.get("problems") or [],
+                    }
+                )
+                st.code(json.dumps(data, ensure_ascii=False, indent=2), language="json")
+                if result.get("raw_preview") and mode != "none":
+                    st.caption("模型原始输出预览：")
+                    st.code(result.get("raw_preview") or "", language="text")
 
-    if st.button("生成避雷建议"):
-        with st.spinner("AI 正在基于结构化证据研判（JSON + 格式校验）..."):
+    if st.button("生成避雷建议", type="primary"):
+        with st.spinner("正在生成建议…"):
             try:
                 api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
             except Exception:
                 api_key = ""
 
             if not api_key:
-                st.error(
-                    "⚠️ 未检测到 API Key！请在 .streamlit/secrets.toml 中填入 DEEPSEEK_API_KEY。"
-                )
+                if defense_mode:
+                    st.error(
+                        "未检测到 API Key：请在 Streamlit secrets 填入 DEEPSEEK_API_KEY。"
+                    )
                 result = {
                     "ok": False,
                     "used_fallback": True,
@@ -368,7 +315,7 @@ with tab_avoidance:
                     "data": build_fallback_advice_json(evidence),
                     "raw_preview": "",
                 }
-                _render_advice_result(result, "🔍 回退模板输出（无 API Key）")
+                _render_advice_result(result, "避雷建议（规则模板）")
             else:
                 raw = ""
                 try:
@@ -400,13 +347,7 @@ with tab_avoidance:
                             raise
 
                     result = resolve_advice_payload(raw, evidence)
-                    if not result.get("ok") and "response_format" in (raw or ""):
-                        pass
-                    title = (
-                        "🔍 AI 结构化输出"
-                        if result.get("ok")
-                        else "🔍 AI 输出（已校验/回退）"
-                    )
+                    title = "AI 避雷建议" if result.get("ok") else "AI 避雷建议（已校验/回退）"
                     _render_advice_result(result, title)
                 except Exception as e:
                     st.error(f"调用 AI 接口失败：{e}")
@@ -414,56 +355,118 @@ with tab_avoidance:
                     result["problems"] = [f"接口异常: {e}"] + list(
                         result.get("problems") or []
                     )
-                    _render_advice_result(result, "🔍 接口失败 · 回退模板")
+                    _render_advice_result(result, "避雷建议（接口失败 · 回退模板）")
+
+    st.divider()
+
+    # ---------- ③ 平台总漏斗（成果保留，但不再抢第一屏） ----------
+    with st.expander(
+        "补充：平台整体购买转化漏斗（与上方所选服装品类无关）",
+        expanded=False,
+    ):
+        st.caption(
+            "这是全站匿名行为汇总，用来理解「加购后很多人没买」。"
+            "换左侧连衣裙/裤装时，这里的数字**不会变**——详情见「② 购买转化」。"
+        )
+        _macro_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
+        if _macro_csv.exists():
+            _macro = pd.read_csv(_macro_csv)
+            funnel_data = dict(
+                number=_macro["count"].astype(int).tolist(),
+                stage=[
+                    f"{r.stage_cn} ({r.stage_en})"
+                    for r in _macro.itertuples()
+                ],
+            )
+            _funnel_note = (
+                f"数据来源：`stage1_sor_macro_funnel.csv`。"
+                f"加购→购买弃单率约 "
+                f"{float(_macro.loc[_macro['stage_en']=='buy', 'abandon_vs_prev'].iloc[0]):.1%}。"
+            )
+        else:
+            _fig_b, _meta_b = load_behavior_funnel_cached(
+                st.session_state.get("behavior_random_state", 42)
+            )
+            if _fig_b is not None and _meta_b.get("counts"):
+                _order = ["pv", "cart", "fav", "buy"]
+                _labels = {
+                    "pv": "浏览 (pv)",
+                    "cart": "加购 (cart)",
+                    "fav": "收藏 (fav)",
+                    "buy": "购买 (buy)",
+                }
+                funnel_data = dict(
+                    number=[int(_meta_b["counts"].get(k, 0)) for k in _order],
+                    stage=[_labels[k] for k in _order],
+                )
+                _funnel_note = (
+                    f"DuckDB 扫描行数 {_meta_b.get('total_rows', 0):,}，"
+                    f"覆盖 {_meta_b.get('sample_ratio', 0):.0%}。"
+                )
+            else:
+                funnel_data = None
+                _funnel_note = _meta_b.get("error", "行为漏斗暂不可用")
+
+        if funnel_data is not None:
+            fig_funnel = px.funnel(
+                funnel_data,
+                x="number",
+                y="stage",
+                title="平台宏观购买转化（全库）",
+            )
+            st.plotly_chart(fig_funnel, use_container_width=True)
+            if defense_mode:
+                st.caption(_funnel_note)
+        else:
+            st.warning(_funnel_note)
 
 # ===========================================================================
-# 标签页二：用户行为转化分析（新增）
+# 标签页二：购买转化（分析成果保留；文案访客化）
 # ===========================================================================
 with tab_behavior:
-    st.header("匿名品类 ID 宏观漏斗（UserBehavior）")
-    st.warning(
-        "**范围**：行为侧 · **匿名品类宏观漏斗**"
-        "（`category_id` 为匿名数字，约九千个；无中文品类名）。"
-        "**不与**退货侧服装/时尚细类强行对齐。"
-        "仅做全库浏览→加购→收藏→下单宏观统计。"
+    st.header("平台整体：浏览 → 加购 → 收藏 → 购买")
+    st.info(
+        "**一句话**：很多人加购后没买完——这是平台总转化，"
+        "**不是**左侧某个服装细类的专属漏斗。"
     )
+    if defense_mode:
+        with st.expander("数据边界（答辩）", expanded=True):
+            st.markdown(
+                "- 行为侧只有匿名数字 `category_id`（约九千个），无中文品类名。\n"
+                "- **不与**退货侧连衣裙/裤装等细类硬对齐。\n"
+                "- Cloud 无 3GB `UserBehavior.csv` 时，用已入库全量汇总表，数字与本地全扫一致。"
+            )
 
     if "behavior_random_state" not in st.session_state:
         st.session_state.behavior_random_state = 42
 
-    # Cloud / 无大文件：直接离线汇总，避免空等 DuckDB 报错
     if not HAS_USER_BEHAVIOR_CSV:
-        st.info(
-            "**Cloud 降级模式**：未检测到约 3.4GB 的 `UserBehavior.csv`（按设计不入库）。"
-            "本页使用已入库的 `stage1_sor_macro_funnel.csv`（本地全量 DuckDB 聚合结果），"
-            "数字与全量扫描一致，页面可正常演示。"
-        )
+        if defense_mode:
+            st.caption("当前为 Cloud 离线汇总模式（`stage1_sor_macro_funnel.csv`）。")
         try:
             behavior_meta = load_offline_macro_funnel(TABLES_DIR)
             fig_behavior = make_behavior_funnel_figure(
                 behavior_meta["counts"],
-                title="用户行为转化漏斗（Cloud 降级 · 离线全量汇总）",
+                title="用户行为转化漏斗（全量汇总）",
             )
         except Exception as exc:  # noqa: BLE001
             fig_behavior, behavior_meta = None, {"error": str(exc), "counts": {}}
     else:
-        st.markdown(
-            """
-            **扫描说明**：天池 `UserBehavior.csv` 约 **3.42GB**，**不**用 pandas 全表载入。
-            本页用 **DuckDB** 流式聚合后只取回 4 行汇总。
-            """
-        )
-        resample_column, seed_column = st.columns([1, 4])
-        if resample_column.button("🔄 重新扫描", use_container_width=True):
-            st.session_state.behavior_random_state += 1
-            load_behavior_funnel_cached.clear()
-            st.rerun()
-        seed_column.caption(
-            f"引擎：DuckDB ｜ 缓存键种子：{st.session_state.behavior_random_state}"
-        )
+        if defense_mode:
+            st.markdown(
+                "天池 `UserBehavior.csv` ≈ 3.42GB，用 **DuckDB** 流式聚合，只取回 4 行汇总。"
+            )
+            resample_column, seed_column = st.columns([1, 4])
+            if resample_column.button("🔄 重新扫描", use_container_width=True):
+                st.session_state.behavior_random_state += 1
+                load_behavior_funnel_cached.clear()
+                st.rerun()
+            seed_column.caption(
+                f"引擎：DuckDB ｜ 缓存键种子：{st.session_state.behavior_random_state}"
+            )
         loading_placeholder = st.empty()
         with loading_placeholder.container():
-            st.info("正在用 DuckDB 扫描 UserBehavior.csv，请稍候...")
+            st.info("正在汇总行为数据，请稍候...")
         fig_behavior, behavior_meta = load_behavior_funnel_cached(
             st.session_state.behavior_random_state
         )
@@ -471,153 +474,96 @@ with tab_behavior:
 
     if fig_behavior is not None:
         st.plotly_chart(fig_behavior, use_container_width=True)
-        engine = behavior_meta.get("engine", "duckdb")
-        st.caption(
-            f"引擎：{engine} ｜ "
-            f"总行数：{int(behavior_meta.get('total_rows') or 0):,} ｜ "
-            f"聚合行数：{int(behavior_meta.get('sampled_rows') or 0):,} ｜ "
-            f"覆盖：{float(behavior_meta.get('sample_ratio') or 0):.0%}"
-            + (" ｜ **已降级离线汇总**" if behavior_meta.get("degraded") else "")
-        )
+        if defense_mode:
+            engine = behavior_meta.get("engine", "duckdb")
+            st.caption(
+                f"引擎：{engine} ｜ "
+                f"总行数：{int(behavior_meta.get('total_rows') or 0):,} ｜ "
+                f"聚合行数：{int(behavior_meta.get('sampled_rows') or 0):,} ｜ "
+                f"覆盖：{float(behavior_meta.get('sample_ratio') or 0):.0%}"
+                + (" ｜ 已降级离线汇总" if behavior_meta.get("degraded") else "")
+            )
         st.subheader("各阶段数量与转化率")
         conversion_df = compute_conversion_rates(behavior_meta["counts"])
         st.dataframe(conversion_df, use_container_width=True)
-        st.subheader("业务解读（宏观层，非中文品类拆分）")
+        st.subheader("怎么读这张图")
         st.markdown(
             """
-            - **浏览 → 加购流失极高**：加购转化约 6%，大量流量未形成购买意向（匿名宏观，勿贴中文品类）。
-            - **加购 → 购买弃单约 63.6%**：对应事前感知风险驱动的弃单反应。
-            - **与退货页关系**：退货归因在服装细类；本页只提供行为侧背景，二者勿硬贴。
+            - **浏览 → 加购**流失高：大量浏览未形成购买意向。
+            - **加购 → 购买**弃单高：对应「下单前感知风险 → 放弃购买」。
+            - 退货原因请回 **① 避雷建议**；本页只提供行为侧背景，两套数据不要硬贴成同一品类。
             """
         )
     else:
         st.warning(f"用户行为漏斗生成失败：{behavior_meta.get('error')}")
 
 # ===========================================================================
-# 标签页三：退货预测建模（随机森林，新增）
-# 说明：训练逻辑全部封装在 return_model.py，本页只负责展示与交互。
+# 标签页三：退货风险预测（成果全保留；默认先人话 + 互动）
 # ===========================================================================
 with tab_model:
-    st.header("退货预测建模：随机森林")
-    st.markdown(
-        """
-        以 `fashion_returns_master.csv` 为数据源，预测订单**是否会被退货**（`returned`）。
-
-        - **范围**：退货侧 · 服装/时尚细类；**不含男装、美妆、数码**；与行为侧匿名宏观漏斗分离。
-        - **决策时点**：`pre_decision`=浏览阶段可得；`at_order`=再加下单瞬间尺码等；`return_reason` 永不入模。
-        - **防泄漏**：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准风险分档。
-        - **Cloud**：该 CSV 约 5MB 已入库；若仍缺失则本页整体降级为不可用提示（不崩溃）。
-        """
+    st.header("退货风险预测")
+    st.info(
+        "**一句话**：用历史订单训练模型，估计「这笔单会不会退」；"
+        "下面可先玩风险速查，再展开看准确率与特征重要性。"
     )
+    if defense_mode:
+        with st.expander("建模口径（答辩）", expanded=True):
+            st.markdown(
+                """
+                - 数据：`fashion_returns_master.csv`；预测 `returned`；与行为漏斗分离。
+                - 时点：`pre_decision`=浏览阶段；`at_order`=加下单瞬间尺码等；`return_reason` 永不入模。
+                - 防泄漏：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准分档。
+                """
+            )
 
     model_result = None
+    _fs_labels = {
+        "pre_decision": "下单前可得（推荐演示）",
+        "at_order": "含下单瞬间尺码等",
+        "basic": "基线（无落差代理）",
+    }
     if not HAS_FASHION_CSV:
         st.error(
-            "**退货预测降级**：未找到 `fashion_returns_master.csv`。"
+            "未找到 `fashion_returns_master.csv`，本页暂不可用。"
             "请确认仓库根目录含该文件并已 Deploy 最新 `main`。"
         )
     else:
         feature_set_ui = st.radio(
-            "特征集合（理论对齐）",
+            "用哪一类信息做预测",
             options=["pre_decision", "at_order", "basic"],
             index=0,
             horizontal=True,
-            help="事前预警推荐 pre_decision；at_order 含尺码偏差等下单瞬间字段；basic 为无落差代理基线。",
+            format_func=lambda x: _fs_labels.get(x, x),
+            help="答辩对齐：pre_decision / at_order / basic。",
         )
-        # 重要：所有 tab 每次 rerun 都会执行；必须按钮触发，否则 Cloud 一打开就训练并超时崩溃
-        if st.button("▶ 加载 / 训练模型", type="primary", key="train_rf_btn"):
+        if st.button("▶ 加载模型", type="primary", key="train_rf_btn"):
             st.session_state["rf_train_requested"] = feature_set_ui
         want = st.session_state.get("rf_train_requested")
         if want:
             try:
                 model_result = load_return_model_cached(str(want))
             except FileNotFoundError:
-                st.info("提示：未找到 fashion_returns_master.csv，退货预测模块暂不可用。")
-            except Exception as exc:  # 兜底：避免训练异常导致整页崩溃
+                st.info("未找到 fashion_returns_master.csv，退货预测暂不可用。")
+            except Exception as exc:
                 st.warning(f"模型训练失败：{exc}")
         else:
-            st.info("点击上方按钮后再训练，避免云端一进页面就超时。")
+            st.caption("点一次「加载模型」即可；结果会缓存，不会每次切换页签都重训。")
 
     if model_result is not None:
         metrics = model_result.metrics
         cal = model_result.calibration or {}
 
-        # ---------- 1) 核心指标 ----------
-        st.subheader("1. 测试集模型指标")
-        metric_columns = st.columns(6)
-        metric_columns[0].metric("准确率 Accuracy", f"{metrics['accuracy']:.2%}")
-        metric_columns[1].metric("精确率 Precision", f"{metrics['precision']:.2%}")
-        metric_columns[2].metric("召回率 Recall", f"{metrics['recall']:.2%}")
-        metric_columns[3].metric("F1 分数", f"{metrics['f1']:.2%}")
-        metric_columns[4].metric("AUC", f"{metrics['auc']:.4f}")
-        metric_columns[5].metric("Brier", f"{cal.get('brier', float('nan')):.4f}")
-
-        st.caption(
-            f"特征集 `{model_result.feature_set}` ｜ "
-            f"原始特征 {len(model_result.feature_columns or [])} ｜ "
-            f"F1 最优阈值 {model_result.decision_threshold:.2f} ｜ "
-            f"分档低/高 {model_result.risk_band_low:.2f} / {model_result.risk_band_high:.2f} ｜ "
-            f"ECE {cal.get('ece', float('nan')):.4f} ｜ "
-            f"训练 {model_result.train_size:,} / 测试 {model_result.test_size:,}"
+        st.success(
+            f"**模型摘要**：测试集准确率约 **{metrics['accuracy']:.0%}**，"
+            f"AUC **{metrics['auc']:.3f}**，F1 **{metrics['f1']:.0%}**"
+            f"（特征方案：{_fs_labels.get(model_result.feature_set, model_result.feature_set)}）。"
         )
 
-        if model_result.construct_importance is not None:
-            with st.expander("构念 / 决策时点重要性份额"):
-                st.dataframe(
-                    model_result.construct_importance,
-                    use_container_width=True,
-                )
-
-        # ---------- 2) 混淆矩阵与 ROC 曲线 ----------
-        st.subheader("2. 混淆矩阵与 ROC 曲线")
-        cm_column, roc_column = st.columns(2)
-
-        with cm_column:
-            fig_cm = plot_confusion_matrix(model_result.confusion)
-            st.pyplot(fig_cm)
-            plt.close(fig_cm)
-            tn, fp, fn, tp = model_result.confusion.ravel()
-            st.caption(
-                f"正确识别退货 {tp} 笔，漏报 {fn} 笔，误报 {fp} 笔，"
-                f"正确识别未退货 {tn} 笔。"
-            )
-
-        with roc_column:
-            fig_roc = plot_roc_curve(
-                model_result.y_test,
-                model_result.y_proba,
-                metrics["auc"],
-            )
-            st.pyplot(fig_roc)
-            plt.close(fig_roc)
-            st.caption("曲线越靠近左上角，模型区分“会退货 / 不会退货”的能力越强。")
-
-        # ---------- 3) 特征重要性 ----------
-        st.subheader("3. 特征重要性")
-        fig_importance = plot_feature_importance(model_result.importance_df, top_n=15)
-        st.pyplot(fig_importance)
-        plt.close(fig_importance)
-
-        with st.expander("查看特征重要性明细（Top 20）"):
-            importance_table = model_result.importance_df.head(20)[
-                ["feature_cn", "importance"]
-            ].rename(columns={"feature_cn": "特征", "importance": "重要性"})
-            st.dataframe(importance_table, use_container_width=True)
-
-        # ---------- 4) 业务结论 ----------
-        st.subheader("4. 业务结论")
-        st.markdown(
-            "\n".join(
-                f"- {conclusion}"
-                for conclusion in business_conclusions(model_result)
-            )
-        )
-
-        # ---------- 5) 单笔订单退货风险速查（预测函数演示） ----------
-        st.subheader("5. 单笔订单退货风险速查")
+        # ---------- 互动演示提前：访客先理解「能干什么」 ----------
+        st.subheader("互动：单笔订单风险速查")
         st.caption(
-            "下面的表单只填写关键字段，其余特征自动用训练集典型值补全，"
-            "预测结果来自 `return_model.predict_return_risk()`。"
+            "这是演示：拖动滑条看风险怎么变。"
+            "没填的字段会用训练集典型值补全；不是你的真实账号数据。"
         )
 
         category_options = sorted(model_result.data["category"].astype(str).unique())
@@ -687,22 +633,99 @@ with tab_model:
 
             st.progress(float(probability))
             st.caption(
-                f"风险分级由测试集 F1 最优阈值导出："
-                f"<{model_result.risk_band_low:.0%} 低风险；"
-                f"{model_result.risk_band_low:.0%}–{model_result.risk_band_high:.0%} 中风险；"
-                f"≥{model_result.risk_band_high:.0%} 高风险"
-                f"（当前特征集 `{model_result.feature_set}`）。"
+                f"风险分档：<{model_result.risk_band_low:.0%} 低 · "
+                f"{model_result.risk_band_low:.0%}–{model_result.risk_band_high:.0%} 中 · "
+                f"≥{model_result.risk_band_high:.0%} 高"
+                + (
+                    f"（F1 最优阈值，特征集 `{model_result.feature_set}`）"
+                    if defense_mode
+                    else ""
+                )
             )
 
+        st.divider()
+        st.subheader("模型效果与解释")
+        st.caption(
+            "准确率=判对比例；AUC=区分「会退/不退」的能力（越接近 1 越好）；"
+            "特征重要性=哪些信息对预测最有用。"
+        )
+
+        metric_columns = st.columns(6)
+        metric_columns[0].metric("准确率", f"{metrics['accuracy']:.2%}")
+        metric_columns[1].metric("精确率", f"{metrics['precision']:.2%}")
+        metric_columns[2].metric("召回率", f"{metrics['recall']:.2%}")
+        metric_columns[3].metric("F1", f"{metrics['f1']:.2%}")
+        metric_columns[4].metric("AUC", f"{metrics['auc']:.4f}")
+        metric_columns[5].metric("Brier", f"{cal.get('brier', float('nan')):.4f}")
+
+        if defense_mode:
+            st.caption(
+                f"特征集 `{model_result.feature_set}` ｜ "
+                f"原始特征 {len(model_result.feature_columns or [])} ｜ "
+                f"F1 阈值 {model_result.decision_threshold:.2f} ｜ "
+                f"分档 {model_result.risk_band_low:.2f}/{model_result.risk_band_high:.2f} ｜ "
+                f"ECE {cal.get('ece', float('nan')):.4f} ｜ "
+                f"训练 {model_result.train_size:,} / 测试 {model_result.test_size:,}"
+            )
+
+        if model_result.construct_importance is not None:
+            with st.expander("构念 / 决策时点重要性份额", expanded=defense_mode):
+                st.dataframe(
+                    model_result.construct_importance,
+                    use_container_width=True,
+                )
+
+        cm_column, roc_column = st.columns(2)
+        with cm_column:
+            st.markdown("**混淆矩阵**")
+            fig_cm = plot_confusion_matrix(model_result.confusion)
+            st.pyplot(fig_cm)
+            plt.close(fig_cm)
+            tn, fp, fn, tp = model_result.confusion.ravel()
+            st.caption(
+                f"正确识别退货 {tp} 笔，漏报 {fn} 笔，误报 {fp} 笔，"
+                f"正确识别未退货 {tn} 笔。"
+            )
+        with roc_column:
+            st.markdown("**ROC 曲线**")
+            fig_roc = plot_roc_curve(
+                model_result.y_test,
+                model_result.y_proba,
+                metrics["auc"],
+            )
+            st.pyplot(fig_roc)
+            plt.close(fig_roc)
+            st.caption("曲线越靠近左上角，区分能力越强。")
+
+        st.markdown("**哪些因素最影响退货预测**")
+        fig_importance = plot_feature_importance(model_result.importance_df, top_n=15)
+        st.pyplot(fig_importance)
+        plt.close(fig_importance)
+        with st.expander("特征重要性明细（Top 20）", expanded=defense_mode):
+            importance_table = model_result.importance_df.head(20)[
+                ["feature_cn", "importance"]
+            ].rename(columns={"feature_cn": "特征", "importance": "重要性"})
+            st.dataframe(importance_table, use_container_width=True)
+
+        st.subheader("业务结论")
+        st.markdown(
+            "\n".join(
+                f"- {conclusion}"
+                for conclusion in business_conclusions(model_result)
+            )
+        )
+
 # ===========================================================================
-# 标签页四：理论 → 假设 → 证据（验收链上屏）
+# 标签页四：研究说明（H1–H3 与验收表全保留）
 # ===========================================================================
 with tab_theory:
-    st.header("理论验收：构念同构 · 假设 · 决策时点")
-    st.caption(
-        "两阶段共享「感知风险 / 期望落差」，**不**把匿名行为品类硬贴到服装细类。"
-        "明细由离线脚本写入 `outputs/tables/`。"
+    st.header("研究说明：假设 · 时点 · 证据")
+    st.info(
+        "**一句话**：两阶段都在讲「感知风险 / 期望落差」；"
+        "行为漏斗与服装退货是**两套数据**，不做硬贴品类。"
     )
+    if defense_mode:
+        st.caption("明细由离线脚本写入 `outputs/tables/`；打开「答辩 / 研究细节」可对照口径。")
 
     hyp_path = TABLES_DIR / "hypothesis_tests_summary.md"
     upgrade_path = TABLES_DIR / "theory_tech_upgrade_acceptance.md"
@@ -713,7 +736,7 @@ with tab_theory:
 
     col_a, col_b = st.columns(2)
     with col_a:
-        st.subheader("H1–H3 摘要")
+        st.subheader("假设检验 H1–H3")
         if hyp_path.exists():
             st.markdown(hyp_path.read_text(encoding="utf-8"))
         else:
@@ -723,11 +746,16 @@ with tab_theory:
         if upgrade_path.exists():
             st.markdown(upgrade_path.read_text(encoding="utf-8"))
         else:
-            st.info("尚未生成 theory_tech_upgrade_acceptance.md，请运行 scripts/15_theory_tech_upgrade.py")
+            st.info(
+                "尚未生成 theory_tech_upgrade_acceptance.md，"
+                "请运行 scripts/15_theory_tech_upgrade.py"
+            )
 
-    st.subheader("模型对照表")
+    st.subheader("模型对照与校准表")
     if timing_metrics.exists():
         st.dataframe(pd.read_csv(timing_metrics), use_container_width=True)
+    else:
+        st.caption("暂无 decision_timing_model_metrics.csv")
     if construct_csv.exists():
         st.subheader("构念 / 时点重要性")
         st.dataframe(pd.read_csv(construct_csv), use_container_width=True)
@@ -735,6 +763,6 @@ with tab_theory:
         st.subheader("风险阈值校准")
         st.dataframe(pd.read_csv(thr_csv), use_container_width=True)
     if h3_csv.exists():
-        with st.expander("H3 代理明细（含 FDR）"):
+        with st.expander("H3 代理明细（含 FDR）", expanded=defense_mode):
             st.dataframe(pd.read_csv(h3_csv), use_container_width=True)
 
