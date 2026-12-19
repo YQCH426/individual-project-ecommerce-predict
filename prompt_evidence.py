@@ -32,6 +32,7 @@ JSON_FIELDS = (
 SYSTEM_PROMPT = (
     "你是电商避雷专家。必须严格区分「事前预警」与「事后归因」。"
     "只依据用户消息中的结构化证据作答，禁止编造未给出的统计数字。"
+    "对百分比要用人话说明「相对全库偏高/接近/偏低」及下单前该做什么，避免只堆数字。"
     "只输出一个 JSON 对象，不要 Markdown 代码围栏，不要其它说明文字。"
 )
 
@@ -60,6 +61,44 @@ def _pct(x: float | None, digits: int = 1) -> str:
     if x is None or (isinstance(x, float) and pd.isna(x)):
         return "—"
     return f"{100.0 * float(x):.{digits}f}%"
+
+
+def _load_overall_return_rate() -> float | None:
+    """全库服装/时尚订单退货率，作访客读数参照。"""
+    if CATEGORY_SUMMARY.exists():
+        df = pd.read_csv(CATEGORY_SUMMARY)
+        n = float(df["n_orders"].sum())
+        nr = float(df["n_returned"].sum())
+        if n > 0:
+            return nr / n
+    if FASHION_CSV.exists():
+        df = pd.read_csv(FASHION_CSV, usecols=["returned"])
+        return float(df["returned"].mean())
+    return None
+
+
+def describe_vs_overall(
+    rate: float | None, overall: float | None, *, subject: str = "该品类"
+) -> str:
+    """把退货率翻译成相对全库的人话。"""
+    if rate is None or overall is None or pd.isna(rate) or pd.isna(overall):
+        return "暂无全库对照，请结合 Top 退货原因理解。"
+    rate_f, overall_f = float(rate), float(overall)
+    diff_pp = (rate_f - overall_f) * 100.0
+    if abs(diff_pp) < 1.0:
+        return (
+            f"{subject}退货率 {_pct(rate_f)}，与全库平均 {_pct(overall_f)} 接近"
+            "——属于中等水平，下单前仍建议核对尺码/版型。"
+        )
+    if rate_f > overall_f:
+        return (
+            f"{subject}退货率 {_pct(rate_f)}，比全库平均 {_pct(overall_f)} "
+            f"高出约 {diff_pp:.1f} 个百分点——**偏高**，下单前更要核对尺码与评价。"
+        )
+    return (
+        f"{subject}退货率 {_pct(rate_f)}，比全库平均 {_pct(overall_f)} "
+        f"低约 {abs(diff_pp):.1f} 个百分点——相对好一些，但仍可能因尺码/版型退货。"
+    )
 
 
 def _load_category_row(category: str) -> dict[str, Any] | None:
@@ -170,11 +209,24 @@ def build_structured_evidence(category: str | None) -> dict[str, Any]:
     """组装当前品类的结构化证据包。"""
     cat = _load_category_row(category) if category else None
     behavior = _load_behavior_macro()
+    overall = _load_overall_return_rate()
+    if cat is not None and overall is not None:
+        cat = dict(cat)
+        cat["overall_return_rate"] = float(overall)
+        cat["vs_overall_plain"] = describe_vs_overall(
+            float(cat["return_rate"]),
+            float(overall),
+            subject=str(cat.get("category_cn") or "该品类"),
+        )
     return {
         "category_evidence": cat,
         "behavior_macro_risk": behavior,
+        "benchmarks": {
+            "overall_return_rate": overall,
+            "overall_note": "fashion_returns_master 全库（10 个服装/时尚细类）平均退货率",
+        },
         "data_boundary": {
-            "returns_side": "fashion_returns_master 服装/时尚品类（不含男装/美妆/数码）",
+            "returns_side": "fashion_returns_master 服装/时尚品类（无独立男装/美妆/数码类目）",
             "behavior_side": "UserBehavior 匿名 category_id 宏观漏斗，不与中文服装品类硬对齐",
         },
     }
@@ -191,6 +243,16 @@ def evidence_to_display_rows(evidence: dict[str, Any]) -> pd.DataFrame:
                 {"区块": "退货品类", "字段": "样本量(订单)", "值": f"{cat['n_orders']:,}"},
                 {"区块": "退货品类", "字段": "退货量", "值": f"{cat['n_returned']:,}"},
                 {"区块": "退货品类", "字段": "退货率", "值": _pct(cat["return_rate"])},
+                {
+                    "区块": "对照",
+                    "字段": "全库平均退货率",
+                    "值": _pct(cat.get("overall_return_rate")),
+                },
+                {
+                    "区块": "对照",
+                    "字段": "这意味着什么",
+                    "值": cat.get("vs_overall_plain") or "—",
+                },
                 {
                     "区块": "退货品类",
                     "字段": "期望落差占比(退货内)",
@@ -295,6 +357,8 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
                 f"- 品类：{cat['category_cn']}（`{cat['category']}`）",
                 f"- 样本量：{cat['n_orders']} 单；退货 {cat['n_returned']} 单",
                 f"- 退货率：{_pct(cat['return_rate'])}",
+                f"- 全库平均退货率（对照）：{_pct(cat.get('overall_return_rate'))}",
+                f"- 对照解读：{cat.get('vs_overall_plain') or '—'}",
                 f"- 期望落差占比（退货原因中）：{_pct(cat['gap_share_among_returns'])}",
                 f"- Top 退货原因：{cat['top_return_reasons'] or '—'}",
                 f"- 是否高退货：{'是' if cat.get('is_high_return') else '否'}；"
@@ -338,7 +402,9 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
             "【输出格式｜必须】",
             "只输出如下 JSON（字段名固定，不要增删字段，不要代码围栏）：",
             json.dumps(schema, ensure_ascii=False, indent=2),
-            "suggestion 必须恰好 3 条可执行建议；evidence_used 至少 2 项且能在上文证据中找到。",
+            "suggestion 必须恰好 3 条可执行建议；每条先说「该做什么」，数字只作简短依据；",
+            "至少 1 条点明相对全库偏高/接近/偏低（若证据含全库对照）。",
+            "evidence_used 至少 2 项且能在上文证据中找到。",
         ]
     )
     return "\n".join(lines)
@@ -508,20 +574,31 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
     if len(used) < 2:
         used = list(FAILURE_FALLBACK_TEMPLATE["evidence_used"])
 
+    vs = cat.get("vs_overall_plain") if cat else None
+    overall = _pct(cat.get("overall_return_rate")) if cat else "—"
+    tips = [
+        f"下单前打开尺码表对照身高/常穿码；{cn} 常见退货点是 {top}。",
+        (
+            f"先建立参照：全库平均退货约 {overall}。"
+            + (f" {vs}" if vs else f" 本类约 {rr}。")
+        ),
+        "若评价里多人提「偏大/偏小/版型」，先看买家秀再付款，减少货不对板。",
+    ]
     return {
         "pre_purchase_risk": (
-            f"【回退·事前预警】行为宏观 cart 弃单约 {abandon}、决策间隔中位约 {hours}，"
-            f"下单前存在感知风险与决策犹豫；匿名漏斗背景，非「{cn}」专属弃单率。"
+            f"【回退·事前预警】平台层面加购后未买完的比例不低（cart 弃单约 {abandon}，"
+            f"决策间隔中位约 {hours}）——很多人下单前会犹豫；"
+            f"这是全站匿名背景，不是「{cn}」专属弃单率。"
             if beh.get("available")
             else FAILURE_FALLBACK_TEMPLATE["pre_purchase_risk"]
         ),
         "post_purchase_disconfirmation": (
-            f"【回退·事后归因】{cn} 退货率约 {rr}，期望落差占比约 {gap}，"
-            f"Top 原因为 {top}，属期望—绩效落差驱动的事后未确认。"
+            f"【回退·事后归因】{vs or (cn + ' 退货率约 ' + rr)}；"
+            f"退货里期望落差约占 {gap}，Top 原因：{top}。"
             if cat
             else FAILURE_FALLBACK_TEMPLATE["post_purchase_disconfirmation"]
         ),
-        "suggestion": list(FAILURE_FALLBACK_TEMPLATE["suggestion"]),
+        "suggestion": tips,
         "evidence_used": used[:5],
     }
 

@@ -49,6 +49,7 @@ _prompt_evidence = _load_local("prompt_evidence")
 SYSTEM_PROMPT = _prompt_evidence.SYSTEM_PROMPT
 build_fallback_advice_json = _prompt_evidence.build_fallback_advice_json
 build_structured_evidence = _prompt_evidence.build_structured_evidence
+describe_vs_overall = _prompt_evidence.describe_vs_overall
 evidence_to_display_rows = _prompt_evidence.evidence_to_display_rows
 format_structured_prompt = _prompt_evidence.format_structured_prompt
 resolve_advice_payload = _prompt_evidence.resolve_advice_payload
@@ -209,6 +210,10 @@ with tab_avoidance:
 
     # ---------- ① 退货原因（访客第一眼） ----------
     st.subheader("退货原因：大家为什么退")
+    evidence = build_structured_evidence(category)
+    cat_ev = evidence.get("category_evidence") or {}
+    overall_rr = (evidence.get("benchmarks") or {}).get("overall_return_rate")
+
     try:
         if not category:
             raise FileNotFoundError("未选择品类")
@@ -217,11 +222,51 @@ with tab_avoidance:
         freq_sorted = sorted(
             reason_freq.items(), key=lambda item: item[1], reverse=True
         )
+
+        # 读数卡：先给「相对全库」参照，避免同学觉得「有数但没概念」
+        if cat_ev.get("return_rate") is not None:
+            m1, m2, m3 = st.columns(3)
+            m1.metric(
+                f"{category_cn} 退货率",
+                f"{float(cat_ev['return_rate']):.1%}",
+            )
+            m2.metric(
+                "全库平均（对照）",
+                f"{float(overall_rr):.1%}" if overall_rr is not None else "—",
+                help="fashion_returns_master 全部服装/时尚细类订单的平均退货率。",
+            )
+            if overall_rr is not None:
+                delta_pp = (float(cat_ev["return_rate"]) - float(overall_rr)) * 100
+                m3.metric(
+                    "相对全库",
+                    (
+                        f"高 {delta_pp:.1f} 百分点"
+                        if delta_pp >= 0
+                        else f"低 {abs(delta_pp):.1f} 百分点"
+                    ),
+                )
+            else:
+                m3.metric("相对全库", "—")
+            st.success(
+                "**这意味着什么**："
+                + (
+                    cat_ev.get("vs_overall_plain")
+                    or describe_vs_overall(
+                        float(cat_ev["return_rate"]),
+                        float(overall_rr) if overall_rr is not None else None,
+                        subject=category_cn,
+                    )
+                )
+            )
+
         if freq_sorted:
             top_reason, top_n = freq_sorted[0]
+            reason_total = sum(v for _, v in freq_sorted) or 1
+            top_share = top_n / reason_total
             st.info(
-                f"**一句话**：在 **{category_cn}** 的退货里，最常见原因是 **「{top_reason}」**"
-                f"（约 {top_n} 次提及，基于 {n_rows:,} 条退货记录）。"
+                f"**一句话**：在 **{category_cn}** 的退货里，最常见是 **「{top_reason}」**"
+                f"（约占退货原因提及的 {top_share:.0%}，样本退货提及 {reason_total:,} 次）。"
+                f"生活理解：买这类时优先核对尺码表和买家秀，比盯价格更重要。"
             )
         fig_wc = ra.make_wordcloud_figure(reason_freq)
         st.pyplot(fig_wc)
@@ -233,7 +278,7 @@ with tab_avoidance:
             )
             if defense_mode:
                 st.caption(
-                    f"样本键：`{category}` · 服装/时尚 10 细类；不含男装/美妆/数码。"
+                    f"样本键：`{category}` · 服装/时尚 10 细类；无独立男装/美妆/数码类目。"
                 )
     except FileNotFoundError:
         st.info("未找到退货数据文件，跳过词云。")
@@ -244,11 +289,37 @@ with tab_avoidance:
 
     # ---------- ② AI 避雷 ----------
     st.subheader("AI 避雷建议")
-    st.caption("基于上方品类证据生成：下单前要注意什么、收到货后常见落差是什么。")
+    st.caption(
+        "点生成后会得到：下单前要注意什么、到手后常见落差、三条可执行建议。"
+        "数字都会尽量对照全库平均来解释。"
+    )
 
-    evidence = build_structured_evidence(category)
     evidence_df = evidence_to_display_rows(evidence)
     prompt = format_structured_prompt(evidence)
+
+    with st.expander("先看「数字对照」（不用等 AI）", expanded=True):
+        if cat_ev:
+            st.markdown(
+                f"- {cat_ev.get('vs_overall_plain') or '—'}\n"
+                f"- 退货里期望落差（尺码/版型/色差等）约占 "
+                f"**{float(cat_ev.get('gap_share_among_returns') or 0):.0%}**"
+                "——多数不是「单纯不想要了」，而是货与预期不符。\n"
+                f"- Top 原因：{cat_ev.get('top_return_reasons') or '—'}"
+            )
+        else:
+            st.caption("暂无品类汇总，请确认 fashion CSV / category_level_summary 已加载。")
+        beh = evidence.get("behavior_macro_risk") or {}
+        if beh.get("available"):
+            abandon = beh.get("cart_abandon_rate")
+            st.caption(
+                "平台背景（与左侧品类无关）："
+                + (
+                    f"加购后约 {float(abandon):.0%} 最终没买——"
+                    if abandon is not None and pd.notna(abandon)
+                    else ""
+                )
+                + "很多人下单前会犹豫，详情见「② 购买转化」。"
+            )
 
     with st.expander("查看本条建议依据的证据表", expanded=defense_mode):
         st.dataframe(evidence_df, use_container_width=True, hide_index=True)
@@ -473,6 +544,21 @@ with tab_behavior:
         loading_placeholder.empty()
 
     if fig_behavior is not None:
+        counts = behavior_meta.get("counts") or {}
+        n_pv = int(counts.get("浏览", 0))
+        n_cart = int(counts.get("加购", 0))
+        n_buy = int(counts.get("下单", 0))
+        pv_to_cart = (n_cart / n_pv) if n_pv else 0.0
+        cart_to_buy = (n_buy / n_cart) if n_cart else 0.0
+        cart_abandon = 1.0 - cart_to_buy if n_cart else 0.0
+
+        st.success(
+            f"**这意味着什么**：每 100 次浏览大约只有 **{pv_to_cart * 100:.0f}** 次加购；"
+            f"加购的人里大约 **{cart_abandon * 100:.0f}%** 最终没买完"
+            f"（加购→下单约 {cart_to_buy:.0%}）。"
+            "生活理解：购物车里堆着不结账很常见，不一定是「这个连衣裙」的问题——"
+            "本页是全站匿名汇总。"
+        )
         st.plotly_chart(fig_behavior, use_container_width=True)
         if defense_mode:
             engine = behavior_meta.get("engine", "duckdb")
@@ -488,9 +574,10 @@ with tab_behavior:
         st.dataframe(conversion_df, use_container_width=True)
         st.subheader("怎么读这张图")
         st.markdown(
-            """
-            - **浏览 → 加购**流失高：大量浏览未形成购买意向。
-            - **加购 → 购买**弃单高：对应「下单前感知风险 → 放弃购买」。
+            f"""
+            - **浏览 → 加购 ≈ {pv_to_cart:.1%}**：大部分浏览不会进购物车。
+            - **加购 → 下单 ≈ {cart_to_buy:.1%}**（约 {cart_abandon:.0%} 弃单）：
+              对应「下单前感知风险 → 放弃购买」。
             - 退货原因请回 **① 避雷建议**；本页只提供行为侧背景，两套数据不要硬贴成同一品类。
             """
         )
@@ -579,6 +666,7 @@ with tab_model:
         st.caption(
             "这是演示：拖动滑条看风险怎么变。"
             "没填的字段会用训练集典型值补全；不是你的真实账号数据。"
+            "参照：本数据全库退货率大约 28%；「历史退货率」滑到 0.5+ 通常会明显抬高风险。"
         )
 
         category_options = sorted(model_result.data["category"].astype(str).unique())
