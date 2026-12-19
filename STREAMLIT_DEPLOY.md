@@ -2,7 +2,11 @@
 
 仓库已就绪：`app.py`、`requirements.txt`、`fashion_returns_master.csv`（约 5MB）已在 `main`。
 
-> `UserBehavior.csv`（约 3GB）**不**入库。云端行为漏斗页会提示缺文件；避雷页宏观漏斗用 `outputs/tables/stage1_sor_macro_funnel.csv` 仍可展示。
+> **Cloud 数据降级（已实现）**
+> - `fashion_returns_master.csv`（约 5MB）**已入库** → 退货词云 / 预测完整可用。
+> - `UserBehavior.csv`（约 3GB）**不入库** → 行为漏斗页自动改用
+>   `outputs/tables/stage1_sor_macro_funnel.csv`（本地全量聚合结果，数字一致），
+>   顶部会显示「Cloud 降级」横幅；页面不崩溃、不空等扫描。
 
 ## 1. 登录并新建应用
 

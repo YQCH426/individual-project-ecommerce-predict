@@ -26,6 +26,9 @@ def _load_local(mod_name: str):
 _behavior_funnel = _load_local("behavior_funnel")
 build_behavior_funnel = _behavior_funnel.build_behavior_funnel
 compute_conversion_rates = _behavior_funnel.compute_conversion_rates
+user_behavior_csv_available = _behavior_funnel.user_behavior_csv_available
+load_offline_macro_funnel = _behavior_funnel.load_offline_macro_funnel
+make_behavior_funnel_figure = _behavior_funnel.make_behavior_funnel_figure
 
 _return_model = _load_local("return_model")
 business_conclusions = _return_model.business_conclusions
@@ -110,6 +113,12 @@ def load_return_model_cached(feature_set: str = "at_order"):
 st.title("🛒 电商消费避雷数据分析与 AI 可视化平台")
 st.markdown("基于真实行为与售后数据，打破信息不对称。")
 
+# ---------- 数据可用性（Cloud 无大 CSV 时自动降级） ----------
+HAS_FASHION_CSV = FASHION_RETURNS_CSV.exists()
+HAS_USER_BEHAVIOR_CSV = user_behavior_csv_available()
+HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
+CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
+
 st.info(
     "**页面展示范围**\n\n"
     "- **退货侧**（避雷分析 / 退货预测）：聚焦 `fashion_returns_master.csv` 的**服装/时尚**细类"
@@ -117,6 +126,23 @@ st.info(
     "- **行为侧**（宏观漏斗页）：`UserBehavior.csv` 仅有匿名数字 `category_id`（约 9,439 个），"
     "展示为**匿名品类宏观漏斗**；无中文品类名、**不与**退货侧服装细类强行对齐。"
 )
+
+if CLOUD_DEGRADED:
+    _deg_bits = []
+    if HAS_FASHION_CSV:
+        _deg_bits.append("退货/预测：**完整**（已加载 fashion CSV）")
+    else:
+        _deg_bits.append("退货/预测：**降级**（缺 fashion_returns_master.csv，词云与建模不可用）")
+    if HAS_USER_BEHAVIOR_CSV:
+        _deg_bits.append("行为漏斗：**完整**（DuckDB 扫描 UserBehavior）")
+    elif HAS_OFFLINE_FUNNEL:
+        _deg_bits.append(
+            "行为漏斗：**Cloud 降级**（无 3GB UserBehavior，改用入库汇总表 "
+            "`stage1_sor_macro_funnel.csv`，数字与全量一致）"
+        )
+    else:
+        _deg_bits.append("行为漏斗：**不可用**（既无 UserBehavior 也无离线汇总表）")
+    st.warning("**运行环境数据模式**\n\n- " + "\n- ".join(_deg_bits))
 
 # ================= 侧边栏 =================
 st.sidebar.header("筛选条件（退货/时尚侧）")
@@ -391,69 +417,69 @@ with tab_behavior:
         "**范围**：行为侧 · **匿名品类宏观漏斗**"
         "（`category_id` 为匿名数字，约九千个；无中文品类名）。"
         "**不与**退货侧服装/时尚细类强行对齐。"
-        "已过滤过小样本；仅做全库浏览→加购→收藏→下单宏观统计。"
+        "仅做全库浏览→加购→收藏→下单宏观统计。"
     )
 
-    # 1) 扫描说明
-    st.markdown(
-        """
-        **扫描说明**：天池电商用户行为数据集 `UserBehavior.csv` 体积约 **3.42GB**（上亿行），
-        **不**用 pandas 全表载入。本页用 **DuckDB `read_csv` 流式扫描**，在引擎内按
-        `behavior_type` 聚合后只取回 4 行汇总，完成**匿名品类 ID 宏观漏斗**统计与可视化。
-        """
-    )
-
-    # 2) 重新扫描：清空缓存后全量再扫（全量模式下种子仅作兼容保留）
     if "behavior_random_state" not in st.session_state:
         st.session_state.behavior_random_state = 42
 
-    resample_column, seed_column = st.columns([1, 4])
-    if resample_column.button("🔄 重新扫描", use_container_width=True):
-        st.session_state.behavior_random_state += 1
-        load_behavior_funnel_cached.clear()
-        st.rerun()
-    seed_column.caption(
-        f"引擎：DuckDB ｜ 缓存键种子：{st.session_state.behavior_random_state}"
-        "（点击“重新扫描”将清空缓存并再扫 CSV）"
-    )
-
-    # 3) 加载提示：大文件 DuckDB 扫描可能较慢
-    loading_placeholder = st.empty()
-    with loading_placeholder.container():
-        st.info("正在用 DuckDB 扫描 UserBehavior.csv（不载入 pandas），请稍候...")
-
-    fig_behavior, behavior_meta = load_behavior_funnel_cached(
-        st.session_state.behavior_random_state
-    )
-    loading_placeholder.empty()
+    # Cloud / 无大文件：直接离线汇总，避免空等 DuckDB 报错
+    if not HAS_USER_BEHAVIOR_CSV:
+        st.info(
+            "**Cloud 降级模式**：未检测到约 3.4GB 的 `UserBehavior.csv`（按设计不入库）。"
+            "本页使用已入库的 `stage1_sor_macro_funnel.csv`（本地全量 DuckDB 聚合结果），"
+            "数字与全量扫描一致，页面可正常演示。"
+        )
+        try:
+            behavior_meta = load_offline_macro_funnel(TABLES_DIR)
+            fig_behavior = make_behavior_funnel_figure(
+                behavior_meta["counts"],
+                title="用户行为转化漏斗（Cloud 降级 · 离线全量汇总）",
+            )
+        except Exception as exc:  # noqa: BLE001
+            fig_behavior, behavior_meta = None, {"error": str(exc), "counts": {}}
+    else:
+        st.markdown(
+            """
+            **扫描说明**：天池 `UserBehavior.csv` 约 **3.42GB**，**不**用 pandas 全表载入。
+            本页用 **DuckDB** 流式聚合后只取回 4 行汇总。
+            """
+        )
+        resample_column, seed_column = st.columns([1, 4])
+        if resample_column.button("🔄 重新扫描", use_container_width=True):
+            st.session_state.behavior_random_state += 1
+            load_behavior_funnel_cached.clear()
+            st.rerun()
+        seed_column.caption(
+            f"引擎：DuckDB ｜ 缓存键种子：{st.session_state.behavior_random_state}"
+        )
+        loading_placeholder = st.empty()
+        with loading_placeholder.container():
+            st.info("正在用 DuckDB 扫描 UserBehavior.csv，请稍候...")
+        fig_behavior, behavior_meta = load_behavior_funnel_cached(
+            st.session_state.behavior_random_state
+        )
+        loading_placeholder.empty()
 
     if fig_behavior is not None:
-        # 4) 渲染 Plotly 漏斗图
         st.plotly_chart(fig_behavior, use_container_width=True)
-
+        engine = behavior_meta.get("engine", "duckdb")
         st.caption(
-            f"引擎：{behavior_meta.get('engine', 'duckdb')} ｜ "
-            f"扫描总行数：{behavior_meta['total_rows']:,} ｜ "
-            f"聚合行数：{behavior_meta['sampled_rows']:,} ｜ "
-            f"覆盖比例：{behavior_meta['sample_ratio']:.2%}"
+            f"引擎：{engine} ｜ "
+            f"总行数：{int(behavior_meta.get('total_rows') or 0):,} ｜ "
+            f"聚合行数：{int(behavior_meta.get('sampled_rows') or 0):,} ｜ "
+            f"覆盖：{float(behavior_meta.get('sample_ratio') or 0):.0%}"
+            + (" ｜ **已降级离线汇总**" if behavior_meta.get("degraded") else "")
         )
-
-        # 5) 转化表格：浏览、加购、收藏、下单 的数量与转化率
         st.subheader("各阶段数量与转化率")
         conversion_df = compute_conversion_rates(behavior_meta["counts"])
         st.dataframe(conversion_df, use_container_width=True)
-
-        # 6) 业务解读
         st.subheader("业务解读（宏观层，非中文品类拆分）")
         st.markdown(
             """
-            - **浏览 → 加购流失极高**：绝大多数浏览用户停留在浏览阶段，加购转化率仅约 6%，
-              说明大量流量尚未形成明确购买意向；此为匿名品类汇总结论，**不要**解读成某一中文服装类目。
-            - **下单环节转化相对不错**：从收藏到下单的转化率约 70%，
-              说明用户一旦产生明确意向，最终下单的意愿较强。
-            - **收藏是重要中间环节**：加购 → 收藏转化约 52%，
-              可通过收藏夹提醒、限时优惠等运营手段促成最终下单。
-            - **与退货页的关系**：退货归因在服装/时尚细类上展开；本页宏观漏斗只提供行为侧背景，二者勿硬贴。
+            - **浏览 → 加购流失极高**：加购转化约 6%，大量流量未形成购买意向（匿名宏观，勿贴中文品类）。
+            - **加购 → 购买弃单约 63.6%**：对应事前感知风险驱动的弃单反应。
+            - **与退货页关系**：退货归因在服装细类；本页只提供行为侧背景，二者勿硬贴。
             """
         )
     else:
@@ -472,26 +498,33 @@ with tab_model:
         - **范围**：退货侧 · 服装/时尚细类；**不含男装、美妆、数码**；与行为侧匿名宏观漏斗分离。
         - **决策时点**：`pre_decision`=浏览阶段可得；`at_order`=再加下单瞬间尺码等；`return_reason` 永不入模。
         - **防泄漏**：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准风险分档。
+        - **Cloud**：该 CSV 约 5MB 已入库；若仍缺失则本页整体降级为不可用提示（不崩溃）。
         """
     )
 
-    feature_set_ui = st.radio(
-        "特征集合（理论对齐）",
-        options=["pre_decision", "at_order", "basic"],
-        index=0,
-        horizontal=True,
-        help="事前预警推荐 pre_decision；at_order 含尺码偏差等下单瞬间字段；basic 为无落差代理基线。",
-    )
-
-    try:
-        with st.spinner("正在训练随机森林模型（首次约需数秒）..."):
-            model_result = load_return_model_cached(feature_set_ui)
-    except FileNotFoundError:
+    if not HAS_FASHION_CSV:
+        st.error(
+            "**退货预测降级**：未找到 `fashion_returns_master.csv`。"
+            "请确认仓库根目录含该文件并已 Deploy 最新 `main`。"
+        )
         model_result = None
-        st.info("提示：未找到 fashion_returns_master.csv，退货预测模块暂不可用。")
-    except Exception as exc:  # 兜底：避免训练异常导致整页崩溃
-        model_result = None
-        st.warning(f"模型训练失败：{exc}")
+    else:
+        feature_set_ui = st.radio(
+            "特征集合（理论对齐）",
+            options=["pre_decision", "at_order", "basic"],
+            index=0,
+            horizontal=True,
+            help="事前预警推荐 pre_decision；at_order 含尺码偏差等下单瞬间字段；basic 为无落差代理基线。",
+        )
+        try:
+            with st.spinner("正在训练随机森林模型（首次约需数秒）..."):
+                model_result = load_return_model_cached(feature_set_ui)
+        except FileNotFoundError:
+            model_result = None
+            st.info("提示：未找到 fashion_returns_master.csv，退货预测模块暂不可用。")
+        except Exception as exc:  # 兜底：避免训练异常导致整页崩溃
+            model_result = None
+            st.warning(f"模型训练失败：{exc}")
 
     if model_result is not None:
         metrics = model_result.metrics

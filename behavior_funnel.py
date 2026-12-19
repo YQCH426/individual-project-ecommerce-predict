@@ -261,21 +261,71 @@ def make_behavior_funnel_figure(
     return fig
 
 
+def user_behavior_csv_available(csv_path: str | Path | None = None) -> bool:
+    """本地/云端是否存在可用的 UserBehavior.csv（约 3GB，Cloud 通常没有）。"""
+    try:
+        resolve_user_behavior_csv(csv_path)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def load_offline_macro_funnel(
+    tables_dir: str | Path | None = None,
+) -> Dict[str, object]:
+    """
+    Cloud 降级：从已入库的 ``stage1_sor_macro_funnel.csv`` 还原宏观漏斗计数。
+    该表由本地 DuckDB 全量聚合落盘，数字与全量扫描一致。
+    """
+    root = Path(__file__).resolve().parent
+    path = Path(tables_dir) if tables_dir else root / "outputs" / "tables"
+    csv_path = path / "stage1_sor_macro_funnel.csv"
+    if not csv_path.exists():
+        raise FileNotFoundError(
+            f"未找到离线宏观漏斗表：{csv_path}（Cloud 降级需要该文件入库）"
+        )
+    df = pd.read_csv(csv_path)
+    if "stage_en" not in df.columns or "count" not in df.columns:
+        raise ValueError(f"{csv_path.name} 缺少 stage_en/count 列")
+
+    raw_counts: Dict[str, int] = {behavior: 0 for behavior in FUNNEL_ORDER}
+    for _, row in df.iterrows():
+        key = str(row["stage_en"]).strip().lower()
+        if key in raw_counts:
+            raw_counts[key] = int(row["count"])
+
+    counts: Dict[str, int] = {
+        BEHAVIOR_CN[behavior]: raw_counts[behavior] for behavior in FUNNEL_ORDER
+    }
+    total = int(sum(raw_counts.values()))
+    return {
+        "counts": counts,
+        "raw_counts": raw_counts,
+        "total_rows": total,
+        "sampled_rows": total,
+        "sample_ratio": 1.0,
+        "engine": "offline_aggregate",
+        "csv_path": str(csv_path),
+        "degraded": True,
+        "error": None,
+    }
+
+
 def build_behavior_funnel(
     csv_path: str | Path = USER_BEHAVIOR_CSV,
     sample_ratio: float = DEFAULT_SAMPLE_RATIO,
     chunk_size: int = DEFAULT_CHUNK_SIZE,
     random_state: int = 42,
     title: Optional[str] = None,
+    allow_offline_fallback: bool = True,
 ) -> Tuple[Optional[go.Figure], Dict[str, object]]:
     """
     一步到位：DuckDB 扫描 -> 统计行为次数 -> 生成 Plotly 漏斗图。
 
-    内置异常捕获（文件缺失、解析失败等），
-    返回 ``(fig, meta)``；失败时 ``fig`` 为 None，``meta["error"]`` 为错误提示，
-    便于 Streamlit 页面友好展示而不至于崩溃。
+    Cloud 无 ``UserBehavior.csv`` 时，若 ``allow_offline_fallback=True``，
+    自动改用 ``outputs/tables/stage1_sor_macro_funnel.csv``（不崩溃、不空页）。
 
-    :return: (plotly Figure 或 None, 包含计数与错误信息的 meta 字典)
+    返回 ``(fig, meta)``；失败时 ``fig`` 为 None，``meta["error"]`` 为错误提示。
     """
     meta: Dict[str, object] = {
         "counts": {},
@@ -284,6 +334,7 @@ def build_behavior_funnel(
         "sampled_rows": 0,
         "sample_ratio": 0.0,
         "engine": None,
+        "degraded": False,
         "error": None,
     }
 
@@ -295,6 +346,7 @@ def build_behavior_funnel(
             random_state=random_state,
         )
         meta.update(info)
+        meta["degraded"] = False
 
         if title is None:
             if float(info["sample_ratio"]) >= 0.999:
@@ -306,6 +358,21 @@ def build_behavior_funnel(
         return fig, meta
 
     except FileNotFoundError as exc:
+        if allow_offline_fallback:
+            try:
+                info = load_offline_macro_funnel()
+                meta.update(info)
+                fig = make_behavior_funnel_figure(
+                    info["counts"],
+                    title=title
+                    or "用户行为转化漏斗（Cloud 降级 · 离线全量汇总）",
+                )
+                return fig, meta
+            except Exception as offline_exc:  # noqa: BLE001
+                meta["error"] = (
+                    f"{exc}；离线降级也失败：{offline_exc}"
+                )
+                return None, meta
         meta["error"] = str(exc)
         return None, meta
     except MemoryError:
