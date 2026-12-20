@@ -1,0 +1,6 @@
+vertical,vertical_cn,data_role,return_rate_benchmark,dominant_return_drivers,ect_gap_plain_cn,compared_to_fashion_project,source_note
+fashion_project,服装/时尚（本项目主数据）,primary_microdata,28.1%（50000单）,合身相关约69%（偏大+偏小+版型）；期望落差类约占退货92%,货不对板：尺码/版型/色差/质量,基准行：原因结构跨细类同质，差异主要在退货率高低,fashion_returns_master.csv 实测
+apparel_industry,服装（行业对照）,external_benchmark,约20%–40%（快时尚可更高）,Fit/Size 约53%–70%；其次 style/preference,合身与外观预期不符为主,与本项目一致：主因仍是合身，故「细类换来换去仍像尺码」属行业常态,Corso / Bold Metrics / McKinsey 等行业综述（非同行个单微数据）
+menswear,男装（行业对照）,external_benchmark,公开资料多并入 Apparel，少单独披露原因占比,仍以合身/版型为主（与服装同一逻辑）,合身类货不对板,不能证明「有男装类目就会故事完全不同」；丰富性有限，除非另有男装专用尺码体系数据,行业报告通常不拆男女装原因结构
+beauty,美妆个护（行业对照）,external_benchmark,约4%–10%（开封限制会压低退货率）,色号不符、质地/功效预期、过敏敏感、气味（香水）,色号/功效/肤感预期不符（非衣码）,与服装对照最鲜明：主因从「合身」转为「色号与功效预期」,Corso / ShipNetwork 等行业基准
+electronics,消费电子/数码（行业对照）,external_benchmark,约8%–10%,NTF（未检出故障）与兼容性/不会用/描述预期；缺陷占比较服装场景更「功能向」,功能与兼容预期不符（很多实物无故障）,与服装对照鲜明：退货率更低、原因不是尺码而是「预期功能/兼容」,Accenture NTF 等；Corso / ShipNetwork

@@ -869,3 +869,42 @@ with tab_theory:
         with st.expander("H3 代理明细（含 FDR）", expanded=defense_mode):
             st.dataframe(pd.read_csv(h3_csv), use_container_width=True)
 
+    # ---------- 附录：跨品类对照（不进主模型） ----------
+    appendix_csv = TABLES_DIR / "appendix_cross_vertical_returns.csv"
+    appendix_md = TABLES_DIR / "appendix_cross_vertical_returns.md"
+    st.subheader("附录：美妆 / 数码 / 男装对照（不进主模型）")
+    st.caption(
+        "用来回答「为什么服装细类换来换去仍像尺码」："
+        "合身主导是服装行业常态；美妆（色号功效）和数码（功能兼容）才是异质对照。"
+        "下列为行业基准 + 本项目实测，**未**混进随机森林。"
+    )
+    if appendix_csv.exists():
+        _app_df = pd.read_csv(appendix_csv)
+        show_cols = [
+            c
+            for c in [
+                "vertical_cn",
+                "return_rate_benchmark",
+                "dominant_return_drivers",
+                "ect_gap_plain_cn",
+                "compared_to_fashion_project",
+            ]
+            if c in _app_df.columns
+        ]
+        st.dataframe(
+            _app_df[show_cols].rename(
+                columns={
+                    "vertical_cn": "品类域",
+                    "return_rate_benchmark": "退货率量级",
+                    "dominant_return_drivers": "主导退货驱动",
+                    "ect_gap_plain_cn": "期望落差（人话）",
+                    "compared_to_fashion_project": "相对本项目",
+                }
+            ),
+            use_container_width=True,
+            hide_index=True,
+        )
+    if appendix_md.exists():
+        with st.expander("附录全文（口径 · 来源 · 报告写法）", expanded=False):
+            st.markdown(appendix_md.read_text(encoding="utf-8"))
+

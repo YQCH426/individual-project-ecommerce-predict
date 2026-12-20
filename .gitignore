@@ -37,6 +37,8 @@ data/raw/
 !outputs/tables/stage1_sor_macro_funnel.csv
 !outputs/tables/llm_latency_acceptance.md
 !outputs/tables/llm_advice_acceptance.md
+!outputs/tables/appendix_cross_vertical_returns.csv
+!outputs/tables/appendix_cross_vertical_returns.md
 !outputs/theory_model.md
 
 # 输出结果
