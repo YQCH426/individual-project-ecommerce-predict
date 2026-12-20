@@ -313,9 +313,11 @@ with tab_avoidance:
         if cat_ev:
             st.markdown(
                 f"- {cat_ev.get('vs_overall_plain') or '—'}\n"
-                f"- 退货里期望落差（尺码/版型/色差等）约占 "
+                f"- 退货里约 "
                 f"**{float(cat_ev.get('gap_share_among_returns') or 0):.0%}**"
-                "——多数不是「单纯不想要了」，而是货与预期不符。\n"
+                " 是「到手和买之前想的不一样」"
+                "（尺码偏大或偏小、版型不合、颜色或质量；研究里叫期望落差）。"
+                "其余才更接近单纯改主意。\n"
                 f"- Top 原因：{cat_ev.get('top_return_reasons') or '—'}"
             )
         else:
@@ -356,7 +358,8 @@ with tab_avoidance:
             st.markdown("**下单前风险**")
             st.info(data.get("pre_purchase_risk") or "（空）")
         with c2:
-            st.markdown("**到手后常见落差**")
+            st.markdown("**到手后：和买之前差在哪**")
+            st.caption("研究里叫「期望落差」：不是货坏了这么简单，是到手结果和下单前的预期对不上。")
             st.warning(data.get("post_purchase_disconfirmation") or "（空）")
         st.markdown("**可执行建议**")
         for i, tip in enumerate(data.get("suggestion") or [], start=1):
@@ -775,7 +778,9 @@ with tab_model:
 with tab_theory:
     st.header("研究说明：假设 · 时点 · 证据")
     st.info(
-        "**一句话**：两阶段都在讲「感知风险 / 期望落差」；"
+        "**一句话**：下单前是犹豫要不要买（感知风险）；"
+        "退货多半是到手和买之前想的不一样"
+        "（期望落差：尺码偏大或偏小、版型、颜色、质量）。"
         "行为漏斗与服装退货是**两套数据**，不做硬贴品类。"
     )
     if defense_mode:
@@ -848,7 +853,7 @@ with tab_theory:
                     "vertical_cn": "品类域",
                     "return_rate_benchmark": "退货率量级",
                     "dominant_return_drivers": "主导退货驱动",
-                    "ect_gap_plain_cn": "期望落差（人话）",
+                    "ect_gap_plain_cn": "到手和预期差在哪",
                     "compared_to_fashion_project": "相对本项目",
                 }
             ),

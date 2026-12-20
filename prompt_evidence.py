@@ -273,7 +273,7 @@ def evidence_to_display_rows(evidence: dict[str, Any]) -> pd.DataFrame:
                 },
                 {
                     "区块": "退货品类",
-                    "字段": "期望落差占比(退货内)",
+                    "字段": "到手不符占比（期望落差）",
                     "值": _pct(cat["gap_share_among_returns"]),
                 },
                 {
@@ -364,8 +364,10 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
         "- 事前预警（pre_purchase_risk）：下单前要警惕什么；以【本品类】风险为主。",
         "  行为宏观漏斗最多用半句作「全站很多人会犹豫」的背景，",
         "  不得写成「本服装品类弃单率」，不得用同一套宏观数字撑满全文。",
-        "- 事后归因（post_purchase_disconfirmation）：买回家后常见期望落差",
-        "  （须点名本品类退货率相对全库、落差占比或 Top 原因）。",
+        "- 事后归因（post_purchase_disconfirmation）：买回家后，到手和买之前想的不一样",
+        "  （尺码偏大或偏小、版型、颜色或质量；可点一次「研究里叫期望落差」）。",
+        "  须点名本品类退货率相对全库、到手不符占比或 Top 原因。",
+        "  不要把「偏大」和「偏小」写成同一批货的质量问题：那是不同买家相对自己常穿码的两种对不上。",
         "不得编造证据中未出现的数字；换品类时建议内容必须能区分开。",
         "",
         "【数据边界】",
@@ -382,7 +384,7 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
                 f"- 退货率：{_pct(cat['return_rate'])}",
                 f"- 全库平均退货率（对照）：{_pct(cat.get('overall_return_rate'))}",
                 f"- 对照解读：{cat.get('vs_overall_plain') or '—'}",
-                f"- 期望落差占比（退货原因中）：{_pct(cat['gap_share_among_returns'])}",
+                f"- 到手不符占比（研究称期望落差，退货原因中）：{_pct(cat['gap_share_among_returns'])}",
                 f"- Top 退货原因：{cat['top_return_reasons'] or '—'}",
                 f"- 本品类买家核对重点（请融入建议，勿原文照抄）：{buyer_hint}",
                 f"- 是否高退货：{'是' if cat.get('is_high_return') else '否'}；"
@@ -478,7 +480,8 @@ FAILURE_FALLBACK_TEMPLATE: dict[str, Any] = {
         "下单前请提高对合身/信息不足的警觉（匿名漏斗背景，非本服装品类专属弃单率）。"
     ),
     "post_purchase_disconfirmation": (
-        "【回退模板·事后归因】退货侧常见期望落差（尺码/版型/色差/质量）；"
+        "【回退模板·事后归因】退货里常见的是到手和买之前想的不一样"
+        "（期望落差：尺码偏大或偏小、版型、色差、质量）；"
         "请结合本页品类退货率与 Top 原因理解，勿忽略样本与落差占比。"
     ),
     "suggestion": [
@@ -638,7 +641,7 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
     )
     post = (
         f"【回退·事后】{vs or (cn + ' 退货率约 ' + rr)}；"
-        f"退货里期望落差约占 {gap}，最常见：{top}。"
+        f"退货里约 {gap} 是到手和买之前想的不一样（期望落差），最常见：{top}。"
         if cat
         else FAILURE_FALLBACK_TEMPLATE["post_purchase_disconfirmation"]
     )
