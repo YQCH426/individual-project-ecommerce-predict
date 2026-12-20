@@ -39,6 +39,7 @@ data/raw/
 !outputs/tables/llm_advice_acceptance.md
 !outputs/tables/appendix_cross_vertical_returns.csv
 !outputs/tables/appendix_cross_vertical_returns.md
+!outputs/tables/category_funnel_dataset_search.md
 !outputs/theory_model.md
 
 # 输出结果
