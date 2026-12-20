@@ -148,10 +148,11 @@ fashion_categories = load_fashion_category_options()
 # 30 秒导览 + 显示模式（主区；不再占用侧边栏）
 # 大众先看人话路径；开关打开后才是给老师的口径与边界，正文引导不删。
 st.success(
-    "**建议这样看**：① 选一件衣服，看大家为什么退、下单前怎么核对 → "
-    "② 看全站从「看了」到「买了」，有多少人加进购物车却没下单 → "
-    "⑤ 再换裙子、手机等具体品类，看购买过程差在哪"
-    "（这是另一套公开数据，数字不能和①的退货直接比）。"
+    "**这是三件分开的事，不是前后因果**：\n\n"
+    "① 选一件衣服，看到手后大家为什么退。\n\n"
+    "② 看全站下单前有多犹豫：多少人加进购物车却没买（天池，没有品类名）。\n\n"
+    "⑤ 换一个叫得出名字的品类，看购买过程不一样（另一套公开数据）。"
+    "这份样本里服装细类大多没记下购物车，不能和①的退货对上。"
 )
 defense_mode = st.toggle(
     "研究细节（给老师 / 写报告）",
@@ -160,7 +161,7 @@ defense_mode = st.toggle(
     key="defense_mode_toggle",
 )
 st.caption(
-    "展示顺序：先关着走一遍上面三步；老师要追问「数据能不能对上」时再打开。"
+    "给别人看时先关着开关，按这三件分开讲；老师追问数据能不能对上时再打开。"
 )
 
 if defense_mode:
@@ -673,11 +674,27 @@ with tab_model:
                 )
 
             with col_middle:
-                # 尺码偏差属 AT_CHECKOUT；事前-only 模型下仍可填，但不进入该模型特征
+                # 尺码偏差、一次买多码属于下单瞬间；下单前 / 基线模型不使用
+                _uses_checkout = model_result.feature_set == "at_order"
                 size_mismatch_input = st.selectbox(
-                    "尺码偏差（码，下单瞬间）", [0, 1, 2, 3]
+                    "尺码偏差（码，下单瞬间）"
+                    if _uses_checkout
+                    else "尺码偏差（这套预测用不上）",
+                    [0, 1, 2, 3],
+                    disabled=not _uses_checkout,
                 )
-                multiple_sizes_input = st.checkbox("一次购买多个尺码", value=False)
+                if not _uses_checkout:
+                    st.caption(
+                        "当前是下单前（或基线）模型，还看不到尺码偏差。"
+                        "要让它起作用，上面改选「含下单瞬间尺码等」再点加载模型。"
+                    )
+                multiple_sizes_input = st.checkbox(
+                    "一次购买多个尺码"
+                    if _uses_checkout
+                    else "一次购买多个尺码（这套预测用不上）",
+                    value=False,
+                    disabled=not _uses_checkout,
+                )
                 prior_rate_input = st.slider(
                     "历史退货率", 0.0, 1.0,
                     float(model_result.defaults["customer_prior_return_rate"]), 0.01,
@@ -700,8 +717,12 @@ with tab_model:
                     "category": category_input,
                     "fit_type": fit_input,
                     "price_usd": float(price_input),
-                    "size_mismatch": int(size_mismatch_input),
-                    "ordered_multiple_sizes": int(multiple_sizes_input),
+                    "size_mismatch": int(size_mismatch_input)
+                    if model_result.feature_set == "at_order"
+                    else int(model_result.defaults.get("size_mismatch", 0)),
+                    "ordered_multiple_sizes": int(multiple_sizes_input)
+                    if model_result.feature_set == "at_order"
+                    else int(model_result.defaults.get("ordered_multiple_sizes", 0)),
                     "customer_prior_return_rate": float(prior_rate_input),
                     "avg_review_rating": float(rating_input),
                     "return_shipping_free": int(free_return_input),
@@ -720,6 +741,8 @@ with tab_model:
                 )
 
             st.progress(float(probability))
+            if model_result.feature_set != "at_order":
+                st.caption("这次预测没有使用尺码偏差和「一次买多个尺码」。")
             st.caption(
                 f"风险分档：<{model_result.risk_band_low:.0%} 低 · "
                 f"{model_result.risk_band_low:.0%}–{model_result.risk_band_high:.0%} 中 · "
