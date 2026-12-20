@@ -914,23 +914,45 @@ with tab_rees46:
     else:
         _r46 = rees46_load_funnel_table()
         _r46_meta = rees46_load_meta()
-        _opts = rees46_list_category_options(_r46, prefer_apparel=True, min_view=50)
+        _opts = rees46_list_category_options(_r46, prefer_apparel=False, min_view=50)
+        _cart_of = {
+            str(r.category_code): int(r.cart or 0) for r in _r46.itertuples()
+        }
+        _view_of = {
+            str(r.category_code): int(r.view or 0) for r in _r46.itertuples()
+        }
+        # 加购为 0 的（芭蕾鞋、连衣裙、牛仔裤等）整批排到后面，避免下拉前几项全是 0。
+        _opts = sorted(_opts, key=lambda c: (_cart_of.get(c, 0) == 0, -_view_of.get(c, 0)))
+        _n_zero = sum(1 for c in _opts if _cart_of.get(c, 0) == 0)
+        _apparel_details = [
+            c
+            for c in _opts
+            if c.startswith("apparel.")
+        ]
+        _apparel_zero = sum(1 for c in _apparel_details if _cart_of.get(c, 0) == 0)
+        st.caption(
+            f"这份样本里，下拉的 {len(_opts)} 个品类有 **{_n_zero}** 个加购是 0。"
+            f"服装细类 {len(_apparel_details)} 个里 **{_apparel_zero}** 个是 0"
+            "（芭蕾鞋、连衣裙、牛仔裤都属于这一批），不是某一个品类没画出来。"
+            "这些项标了「加购 0」，排在列表后面。"
+        )
         # 下拉直接用中文项（避免 format_func / 旧 session 仍显示英文码）
         _label_to_code: dict[str, str] = {}
         _cn_opts: list[str] = []
         for _c in _opts:
             _lab = rees46_label_category(_c)
+            if _cart_of.get(_c, 0) == 0:
+                _lab = f"{_lab} · 加购 0"
             if _lab in _label_to_code:
                 _lab = f"{_lab}（{_c}）"
             _label_to_code[_lab] = _c
             _cn_opts.append(_lab)
-        # 默认用加购、购买都有的电子·智能手机。连衣裙在本样本加购为 0，不能当第一眼。
+        # 默认用加购、购买都有的电子·智能手机。
         _default_cn = 0
         for prefer in (
             "electronics.smartphone",
             "electronics",
             "computers.notebook",
-            "apparel.dress",
         ):
             hit = next(
                 (i for i, lab in enumerate(_cn_opts) if _label_to_code[lab] == prefer),
@@ -940,11 +962,11 @@ with tab_rees46:
                 _default_cn = hit
                 break
         _picked = st.selectbox(
-            "选择可读品类（一级汇总或细类）",
+            "选择可读品类（有加购的在前）",
             _cn_opts,
             index=_default_cn,
-            key="rees46_category_cn_v2",
-            help="默认是电子·智能手机（三层都有数）。服装·连衣裙在这份样本里加购为 0，打开后会单独说明。",
+            key="rees46_category_cn_v3",
+            help="标了「加购 0」的是这份样本没记下购物车，含多数服装细类。默认电子·智能手机三层都有数。",
         )
         code = _label_to_code[_picked]
         row = rees46_get_category_row(code, _r46)
@@ -957,7 +979,7 @@ with tab_rees46:
                     if int(row.get("purchase", 0) or 0) > 0
                     else "。"
                 )
-                + "想看完整的浏览→加购→购买，改选「电子 · 智能手机」。"
+                + "芭蕾鞋、连衣裙、牛仔裤也是同一情况。想看完整的浏览→加购→购买，改选「电子 · 智能手机」。"
             )
         st.success("**这意味着什么**：" + rees46_plain_read(row))
         fig_r46 = rees46_make_funnel_figure(row)
