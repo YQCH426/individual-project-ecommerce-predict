@@ -135,9 +135,6 @@ def load_reason_freq_cached(category_code: str):
     return reason_freq, int(len(returns_df))
 
 
-st.title("🛒 电商消费避雷透视镜")
-st.markdown("先选上方功能页签；在 **① 避雷建议** 里再选服装品类，看清为什么容易退。")
-
 # ---------- 数据可用性（Cloud 无大 CSV 时自动降级） ----------
 HAS_FASHION_CSV = FASHION_RETURNS_CSV.exists()
 HAS_USER_BEHAVIOR_CSV = user_behavior_csv_available()
@@ -145,24 +142,139 @@ HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
-# 30 秒导览 + 显示模式（主区；不再占用侧边栏）
-# 大众先看人话路径；开关打开后才是给老师的口径与边界，正文引导不删。
-st.success(
-    "**这是三件分开的事，不是前后因果**：\n\n"
-    "① 选一件衣服，看到手后大家为什么退。\n\n"
-    "② 看全站下单前有多犹豫：多少人加进购物车却没买（天池，没有品类名）。\n\n"
-    "⑤ 换一个叫得出名字的品类，看购买过程不一样（另一套公开数据）。"
-    "这份样本里服装细类大多没记下购物车，不能和①的退货对上。"
+# 首页第一屏数字（能记住的三个量）
+_hero_orders = "约 5 万"
+_hero_rr = "约 28%"
+_hero_auc = "0.69 → 0.83"
+_cat_sum = TABLES_DIR / "category_level_summary.csv"
+if _cat_sum.exists():
+    try:
+        _cs = pd.read_csv(_cat_sum)
+        if {"n_orders", "n_returned"}.issubset(_cs.columns):
+            _n_ord = int(_cs["n_orders"].sum())
+            _n_ret = int(_cs["n_returned"].sum())
+            if _n_ord > 0:
+                _hero_orders = f"{_n_ord:,}"
+                _hero_rr = f"{_n_ret / _n_ord:.0%}"
+    except Exception:
+        pass
+_funnel_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
+_hero_abandon = "约 64%"
+if _funnel_csv.exists():
+    try:
+        _fn = pd.read_csv(_funnel_csv)
+        _buy = _fn.loc[_fn["stage_en"] == "buy", "abandon_vs_prev"]
+        if not _buy.empty and pd.notna(_buy.iloc[0]):
+            _hero_abandon = f"{float(_buy.iloc[0]):.0%}"
+    except Exception:
+        pass
+
+st.markdown(
+    """
+<style>
+.hero-band {
+  background: linear-gradient(135deg, #0F2C3A 0%, #1A4A5C 55%, #2B6A6E 100%);
+  border-radius: 16px;
+  padding: 1.35rem 1.5rem 1.15rem 1.5rem;
+  color: #F7FBFB;
+  margin-bottom: 0.85rem;
+}
+.hero-kicker {
+  letter-spacing: 0.14em;
+  font-size: 0.72rem;
+  opacity: 0.78;
+  margin-bottom: 0.35rem;
+}
+.hero-title {
+  font-size: 1.7rem;
+  font-weight: 700;
+  line-height: 1.25;
+  margin: 0 0 0.4rem 0;
+}
+.hero-sub {
+  font-size: 1.02rem;
+  opacity: 0.92;
+  margin: 0 0 0.95rem 0;
+  max-width: 46rem;
+}
+.hero-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.hero-metric {
+  background: rgba(255,255,255,0.10);
+  border: 1px solid rgba(255,255,255,0.16);
+  border-radius: 12px;
+  padding: 0.7rem 0.85rem;
+}
+.hero-metric .num {
+  font-size: 1.35rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.hero-metric .lab {
+  font-size: 0.78rem;
+  opacity: 0.82;
+  margin-top: 0.2rem;
+}
+@media (max-width: 720px) {
+  .hero-metrics { grid-template-columns: 1fr; }
+  .hero-title { font-size: 1.35rem; }
+}
+</style>
+<div class="hero-band">
+  <div class="hero-kicker">ONLINE SHOPPING · 避雷透视</div>
+  <div class="hero-title">付款前，先看清这类商品别人为什么退</div>
+  <p class="hero-sub">
+    这是网购里的一件事：下单前会犹豫，到手后又常和页面上想的不一样。
+    退货细账用服装订单（原因写得最清楚）；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
+  </p>
+  <div class="hero-metrics">
+    <div class="hero-metric">
+      <div class="num">__ORDERS__</div>
+      <div class="lab">服装订单（退货主数据）</div>
+    </div>
+    <div class="hero-metric">
+      <div class="num">__RR__</div>
+      <div class="lab">主数据退货率</div>
+    </div>
+    <div class="hero-metric">
+      <div class="num">__AUC__</div>
+      <div class="lab">加上尺码/评价后，预测 AUC</div>
+    </div>
+  </div>
+</div>
+""".replace("__ORDERS__", _hero_orders)
+    .replace("__RR__", _hero_rr)
+    .replace("__AUC__", _hero_auc),
+    unsafe_allow_html=True,
 )
-defense_mode = st.toggle(
-    "研究细节（给老师 / 写报告）",
-    value=False,
-    help="关闭=大众能跟着看的版本；打开=数据从哪来、能不能和服装退货对上、指标怎么算。",
-    key="defense_mode_toggle",
-)
-st.caption(
-    "给别人看时先关着开关，按这三件分开讲；老师追问数据能不能对上时再打开。"
-)
+
+c_guide, c_mode = st.columns([4, 1.2])
+with c_guide:
+    st.markdown(
+        f"**怎么逛（三件分开的事）**  "
+        f"① 到手后为什么退 → "
+        f"② 全站加购后约 {_hero_abandon} 没买完 → "
+        f"④ 男装/美妆/数码对照 → "
+        f"⑤ 换一个叫得出名字的品类看购买过程"
+    )
+with c_mode:
+    defense_mode = st.toggle(
+        "研究细节",
+        value=False,
+        help="关闭=给大众看的版本；打开=数据从哪来、能不能对上、指标怎么算。",
+        key="defense_mode_toggle",
+    )
+
+with st.expander("三套数据各答什么（完整说明）", expanded=False):
+    st.markdown(
+        "- **① 退货**：服装订单上的原因与词云。主题是网购，不是「只卖衣服」。\n"
+        "- **② 犹豫**：天池全站行为，没有商品名，不能说成某个细类的弃购率。\n"
+        "- **⑤ 换品类**：另一套公开数据；服装细类加购多为 0，不能解释①的退货。\n"
+        "- **④ 附录**：男装 / 美妆 / 数码是行业对照，**没有**混进预测模型。"
+    )
 
 if defense_mode:
     with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
