@@ -30,11 +30,29 @@ JSON_FIELDS = (
 )
 
 SYSTEM_PROMPT = (
-    "你是电商避雷专家。必须严格区分「事前预警」与「事后归因」。"
+    "你是面向普通网购消费者的避雷顾问，不是商家运营顾问。"
+    "必须严格区分「事前预警」与「事后归因」。"
     "只依据用户消息中的结构化证据作答，禁止编造未给出的统计数字。"
-    "对百分比要用人话说明「相对全库偏高/接近/偏低」及下单前该做什么，避免只堆数字。"
+    "建议必须具体到当前品类、可当场执行（例如看哪类评价、量哪一处、对比什么）；"
+    "禁止空泛套话（如「谨慎下单」「注意风险」），禁止写给商家的话"
+    "（如详情页改版、消息推送、运营策略）。"
+    "对百分比用人话说明相对全库偏高/接近/偏低。"
     "只输出一个 JSON 对象，不要 Markdown 代码围栏，不要其它说明文字。"
 )
+
+# 品类差异化买家提示（回退模板 / 提示模型时用）
+CATEGORY_BUYER_HINTS: dict[str, str] = {
+    "dress": "重点看裙长、腰线、胸围余量；对比同身高晒图，勿只看模特效果。",
+    "trousers": "核对腰围、裤长、直筒/修身标注；看评价里「显腿短/卡腿」类描述。",
+    "jeans": "看腰围与裤型（直筒/阔腿/小脚）；弹性面料也要对照常穿牛仔裤尺码。",
+    "t_shirt": "看版型偏长/偏短、肩宽；宽松款按胸围而非习惯码选。",
+    "shoes": "对照脚长脚宽与鞋楦说明；看「偏大半码/偏窄」评价，慎盲目按运动鞋码。",
+    "activewear": "看弹力与压缩感评价；运动场景（跑步/健身）是否压档或磨腿。",
+    "knitwear": "看缩水/起球与实际厚度；针织易松，优先看洗后反馈。",
+    "jacket": "看肩宽、袖长、能否叠穿；外套尺码常与内搭习惯码不同。",
+    "lingerie": "看罩杯/底围或尺码对照表；优先店铺测量图，勿只看模特。",
+    "accessories": "看实测尺寸（长宽厚/周长）与佩戴图；配饰「尺码」常指规格而非衣码。",
+}
 
 BASE_DIR = Path(__file__).resolve().parent
 TABLES = BASE_DIR / "outputs" / "tables"
@@ -337,30 +355,36 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
     beh = evidence.get("behavior_macro_risk") or {}
     boundary = evidence.get("data_boundary") or {}
 
+    cat_code = str(cat.get("category") or "") if cat else ""
+    cat_cn = str(cat.get("category_cn") or "该品类") if cat else "该品类"
+    buyer_hint = CATEGORY_BUYER_HINTS.get(cat_code, "对照尺码表、同身材晒图与「偏大/偏小」评价。")
+
     lines = [
-        "请基于【结构化证据】分析，并严格区分：",
-        "- 事前预警（pre_purchase_risk）：下单前的感知风险/决策犹豫（可用行为宏观弃单、决策间隔作背景；",
-        "  不得把匿名漏斗说成「本服装品类弃单率」）。",
-        "- 事后归因（post_purchase_disconfirmation）：购买后的期望落差/ECT 未确认",
-        "  （退货率、期望落差占比、Top 退货原因）。",
-        "不得编造证据中未出现的数字；不要把匿名行为品类与服装中文品类当成同一套类目。",
+        "读者是准备下单的普通买家。请基于【结构化证据】分析，并严格区分：",
+        "- 事前预警（pre_purchase_risk）：下单前要警惕什么；以【本品类】风险为主。",
+        "  行为宏观漏斗最多用半句作「全站很多人会犹豫」的背景，",
+        "  不得写成「本服装品类弃单率」，不得用同一套宏观数字撑满全文。",
+        "- 事后归因（post_purchase_disconfirmation）：买回家后常见期望落差",
+        "  （须点名本品类退货率相对全库、落差占比或 Top 原因）。",
+        "不得编造证据中未出现的数字；换品类时建议内容必须能区分开。",
         "",
         "【数据边界】",
         f"- 退货侧：{boundary.get('returns_side', '—')}",
         f"- 行为侧：{boundary.get('behavior_side', '—')}",
         "",
-        "【退货品类证据｜主要用于事后归因】",
+        "【退货品类证据｜事后归因主证据 + 建议必须锚定于此】",
     ]
     if cat:
         lines.extend(
             [
-                f"- 品类：{cat['category_cn']}（`{cat['category']}`）",
+                f"- 品类：{cat_cn}（`{cat_code}`）",
                 f"- 样本量：{cat['n_orders']} 单；退货 {cat['n_returned']} 单",
                 f"- 退货率：{_pct(cat['return_rate'])}",
                 f"- 全库平均退货率（对照）：{_pct(cat.get('overall_return_rate'))}",
                 f"- 对照解读：{cat.get('vs_overall_plain') or '—'}",
                 f"- 期望落差占比（退货原因中）：{_pct(cat['gap_share_among_returns'])}",
                 f"- Top 退货原因：{cat['top_return_reasons'] or '—'}",
+                f"- 本品类买家核对重点（请融入建议，勿原文照抄）：{buyer_hint}",
                 f"- 是否高退货：{'是' if cat.get('is_high_return') else '否'}；"
                 f"是否落差主导：{'是' if cat.get('is_gap_dominant') else '否'}",
             ]
@@ -368,7 +392,7 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
     else:
         lines.append("- （缺失）无品类退货汇总；事后归因请写「证据不足」。")
 
-    lines.extend(["", "【行为侧宏观风险背景｜主要用于事前预警】"])
+    lines.extend(["", "【行为侧宏观风险背景｜仅作事前一句背景，勿主导三条建议】"])
     if beh.get("available"):
         lines.extend(
             [
@@ -389,12 +413,20 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
         lines.append("- （不可展示）行为宏观证据缺失；事前预警勿臆造转化率。")
 
     schema = {
-        "pre_purchase_risk": "string，事前预警：感知风险/决策犹豫，1-2句，可引用行为宏观指标",
-        "post_purchase_disconfirmation": (
-            "string，事后归因：期望落差/退货驱动，1-2句，须引用退货率或落差占比或Top原因"
+        "pre_purchase_risk": (
+            f"string，1-2句，买家口吻；先点 {cat_cn} 下单前风险，"
+            "宏观弃单最多半句背景"
         ),
-        "suggestion": ["string", "string", "string"],
-        "evidence_used": ["string，列出实际用到的证据字段名或原句短摘"],
+        "post_purchase_disconfirmation": (
+            f"string，1-2句；必须出现 {cat_cn} 的退货率/落差/Top原因之一，"
+            "并说明相对全库高低"
+        ),
+        "suggestion": [
+            "买家可执行动作1（含品类特有核对点）",
+            "买家可执行动作2",
+            "买家可执行动作3",
+        ],
+        "evidence_used": ["string，列出实际用到的证据短摘"],
     }
     lines.extend(
         [
@@ -402,8 +434,11 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
             "【输出格式｜必须】",
             "只输出如下 JSON（字段名固定，不要增删字段，不要代码围栏）：",
             json.dumps(schema, ensure_ascii=False, indent=2),
-            "suggestion 必须恰好 3 条可执行建议；每条先说「该做什么」，数字只作简短依据；",
-            "至少 1 条点明相对全库偏高/接近/偏低（若证据含全库对照）。",
+            "suggestion 必须恰好 3 条，且须同时满足：",
+            f"1) 明确写到「{cat_cn}」或该品类特有核对动作（鞋≠裙≠配饰）；",
+            "2) 面向买家当场能做的事（看评价关键词/量尺寸/比常穿码），禁止商家运营话术；",
+            "3) 至少 1 条点明相对全库偏高/接近/偏低（若有全库对照）；",
+            "4) 不要三条都只重复「看尺码表」而无品类差异。",
             "evidence_used 至少 2 项且能在上文证据中找到。",
         ]
     )
@@ -576,28 +611,40 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
 
     vs = cat.get("vs_overall_plain") if cat else None
     overall = _pct(cat.get("overall_return_rate")) if cat else "—"
+    code = str(cat.get("category") or "") if cat else ""
+    buyer_hint = CATEGORY_BUYER_HINTS.get(
+        code, "对照尺码表、同身材晒图与「偏大/偏小」评价。"
+    )
     tips = [
-        f"下单前打开尺码表对照身高/常穿码；{cn} 常见退货点是 {top}。",
+        f"买{cn}时：{buyer_hint}",
         (
-            f"先建立参照：全库平均退货约 {overall}。"
+            f"先看位置：全库平均退货约 {overall}。"
             + (f" {vs}" if vs else f" 本类约 {rr}。")
+            + " 偏高就多花一分钟核对，别只看主图。"
         ),
-        "若评价里多人提「偏大/偏小/版型」，先看买家秀再付款，减少货不对板。",
+        f"打开评价搜索与 Top 原因相关的词（当前 Top：{top}），"
+        "有多条真实吐槽再决定是否付款。",
     ]
-    return {
-        "pre_purchase_risk": (
-            f"【回退·事前预警】平台层面加购后未买完的比例不低（cart 弃单约 {abandon}，"
-            f"决策间隔中位约 {hours}）——很多人下单前会犹豫；"
-            f"这是全站匿名背景，不是「{cn}」专属弃单率。"
-            if beh.get("available")
-            else FAILURE_FALLBACK_TEMPLATE["pre_purchase_risk"]
-        ),
-        "post_purchase_disconfirmation": (
-            f"【回退·事后归因】{vs or (cn + ' 退货率约 ' + rr)}；"
-            f"退货里期望落差约占 {gap}，Top 原因：{top}。"
+    pre = (
+        f"【回退·事前】买{cn}前先默认「合身信息可能不够」；"
+        f"全站加购未买完并不少见（弃单约 {abandon}，间隔约 {hours}），"
+        f"但那是平台背景，不是{cn}专属弃单率——真正要防的是本类常见的 {top}。"
+        if cat and beh.get("available")
+        else (
+            f"【回退·事前】买{cn}前重点防 {top}；下单前把尺码/实拍核对完再付款。"
             if cat
-            else FAILURE_FALLBACK_TEMPLATE["post_purchase_disconfirmation"]
-        ),
+            else FAILURE_FALLBACK_TEMPLATE["pre_purchase_risk"]
+        )
+    )
+    post = (
+        f"【回退·事后】{vs or (cn + ' 退货率约 ' + rr)}；"
+        f"退货里期望落差约占 {gap}，最常见：{top}。"
+        if cat
+        else FAILURE_FALLBACK_TEMPLATE["post_purchase_disconfirmation"]
+    )
+    return {
+        "pre_purchase_risk": pre,
+        "post_purchase_disconfirmation": post,
         "suggestion": tips,
         "evidence_used": used[:5],
     }

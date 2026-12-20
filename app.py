@@ -290,8 +290,8 @@ with tab_avoidance:
     # ---------- ② AI 避雷 ----------
     st.subheader("AI 避雷建议")
     st.caption(
-        "点生成后会得到：下单前要注意什么、到手后常见落差、三条可执行建议。"
-        "数字都会尽量对照全库平均来解释。"
+        "面向买家：结合当前品类的退货率与 Top 原因，给出下单前能立刻做的核对动作。"
+        "换品类后应能看出差异（例如鞋看鞋楦，裙看裙长），不是万能套话。"
     )
 
     evidence_df = evidence_to_display_rows(evidence)
