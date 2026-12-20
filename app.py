@@ -61,6 +61,7 @@ rees46_list_category_options = _rees46.list_category_options
 rees46_get_category_row = _rees46.get_category_row
 rees46_make_funnel_figure = _rees46.make_category_funnel_figure
 rees46_plain_read = _rees46.plain_read
+rees46_label_category = _rees46.label_category
 
 TABLES_DIR = Path(__file__).resolve().parent / "outputs" / "tables"
 
@@ -860,8 +861,8 @@ with tab_theory:
 with tab_rees46:
     st.header("扩展：按可读品类名看购买漏斗")
     st.warning(
-        "**范围声明**：本页用外部 REES46 多品类行为样本（含 `category_code`，"
-        "如 `apparel.dress`、`electronics.smartphone`）。"
+        "**范围声明**：本页用外部 REES46 多品类行为样本（含可读品类名，"
+        "如「服装 · 连衣裙」「电子 · 智能手机」）。"
         "**不是**天池 UserBehavior，也**不能**与①里的连衣裙/裤装退货细类键对齐。"
         "用途：演示「换品类 → 漏斗数字会变」。"
     )
@@ -874,8 +875,16 @@ with tab_rees46:
         _r46 = rees46_load_funnel_table()
         _r46_meta = rees46_load_meta()
         _opts = rees46_list_category_options(_r46, prefer_apparel=True, min_view=50)
-        # 默认选一个有代表性的：优先 apparel.dress / electronics.smartphone / 一级 electronics
-        _default = 0
+        # 下拉直接用中文项（避免 format_func / 旧 session 仍显示英文码）
+        _label_to_code: dict[str, str] = {}
+        _cn_opts: list[str] = []
+        for _c in _opts:
+            _lab = rees46_label_category(_c)
+            if _lab in _label_to_code:
+                _lab = f"{_lab}（{_c}）"
+            _label_to_code[_lab] = _c
+            _cn_opts.append(_lab)
+        _default_cn = 0
         for prefer in (
             "apparel.dress",
             "apparel.jeans",
@@ -883,17 +892,23 @@ with tab_rees46:
             "electronics.smartphone",
             "electronics",
         ):
-            if prefer in _opts:
-                _default = _opts.index(prefer)
+            hit = next(
+                (i for i, lab in enumerate(_cn_opts) if _label_to_code[lab] == prefer),
+                None,
+            )
+            if hit is not None:
+                _default_cn = hit
                 break
-        code = st.selectbox(
+        _picked = st.selectbox(
             "选择可读品类（一级汇总或细类）",
-            _opts,
-            index=_default,
-            key="rees46_category_code",
-            help="一级如 apparel / electronics；细类如 apparel.dress。",
+            _cn_opts,
+            index=_default_cn,
+            key="rees46_category_cn",
+            help="界面为中文；底层仍用 REES46 英文 category_code。",
         )
+        code = _label_to_code[_picked]
         row = rees46_get_category_row(code, _r46)
+        st.caption(f"原始类目码：`{code}`")
         st.success("**这意味着什么**：" + rees46_plain_read(row))
         fig_r46 = rees46_make_funnel_figure(row)
         st.plotly_chart(fig_r46, use_container_width=True)
