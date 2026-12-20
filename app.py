@@ -924,13 +924,13 @@ with tab_rees46:
                 _lab = f"{_lab}（{_c}）"
             _label_to_code[_lab] = _c
             _cn_opts.append(_lab)
+        # 默认用加购、购买都有的电子·智能手机。连衣裙在本样本加购为 0，不能当第一眼。
         _default_cn = 0
         for prefer in (
-            "apparel.dress",
-            "apparel.jeans",
-            "apparel",
             "electronics.smartphone",
             "electronics",
+            "computers.notebook",
+            "apparel.dress",
         ):
             hit = next(
                 (i for i, lab in enumerate(_cn_opts) if _label_to_code[lab] == prefer),
@@ -943,12 +943,22 @@ with tab_rees46:
             "选择可读品类（一级汇总或细类）",
             _cn_opts,
             index=_default_cn,
-            key="rees46_category_cn",
-            help="界面为中文；底层仍用 REES46 英文 category_code。",
+            key="rees46_category_cn_v2",
+            help="默认是电子·智能手机（三层都有数）。服装·连衣裙在这份样本里加购为 0，打开后会单独说明。",
         )
         code = _label_to_code[_picked]
         row = rees46_get_category_row(code, _r46)
         st.caption(f"原始类目码：`{code}`")
+        if int(row.get("cart", 0) or 0) == 0:
+            st.warning(
+                f"**不是页面坏了。**「{rees46_label_category(code)}」在这份样本里加购是 0"
+                + (
+                    f"，购买仍有 {int(row.get('purchase', 0) or 0):,} 次，多半是跳过购物车直接下单。"
+                    if int(row.get("purchase", 0) or 0) > 0
+                    else "。"
+                )
+                + "想看完整的浏览→加购→购买，改选「电子 · 智能手机」。"
+            )
         st.success("**这意味着什么**：" + rees46_plain_read(row))
         fig_r46 = rees46_make_funnel_figure(row)
         st.plotly_chart(fig_r46, use_container_width=True)

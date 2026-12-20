@@ -245,11 +245,32 @@ def make_category_funnel_figure(row: pd.Series, title: str | None = None) -> go.
     stages = [STAGE_CN[s] for s in STAGE_ORDER]
     values = [int(row.get(s, 0) or 0) for s in STAGE_ORDER]
     code = str(row.get("category_code", ""))
+    title = title or f"可读品类漏斗：{label_category(code)}"
+    cart = int(row.get("cart", 0) or 0)
+    # 加购为 0 时漏斗图会塌成一根柱，看起来像坏了。改用三根柱，把 0 标出来。
+    if cart == 0:
+        fig = go.Figure(
+            go.Bar(
+                y=stages,
+                x=values,
+                orientation="h",
+                text=[f"{v:,}" for v in values],
+                textposition="outside",
+                marker_color=["#4C78A8", "#F2C14E", "#54A24B"],
+            )
+        )
+        fig.update_layout(
+            title=title + "（加购为 0，不是图没画出来）",
+            xaxis_title="次数",
+            yaxis=dict(categoryorder="array", categoryarray=list(reversed(stages))),
+            margin=dict(l=20, r=40, t=50, b=20),
+        )
+        return fig
     fig = px.funnel(
         {"stage": stages, "count": values},
         x="count",
         y="stage",
-        title=title or f"可读品类漏斗：{label_category(code)}",
+        title=title,
     )
     fig.update_layout(margin=dict(l=20, r=20, t=50, b=20))
     return fig
@@ -272,9 +293,11 @@ def plain_read(row: pd.Series) -> str:
         bits.append(f"浏览→加购约 {v2c:.1%}。")
     if cart == 0 and purchase > 0:
         bits.append(
-            "本样本中该品类几乎无 cart 事件、仍有购买，常见于「跳过购物车直接下单」；"
-            "加购转化不宜硬读。"
+            "加购是 0 仍有购买，不是页面坏了：这份样本里该品类几乎没记下购物车，"
+            "人可以直接下单。不要用它算「浏览到加购」的转化。"
         )
+    elif cart == 0:
+        bits.append("这份样本里该品类没有加购记录，图上的 0 是数据，不是图没画出来。")
     elif c2p is not None and c2p > 1:
         bits.append(
             f"购买数大于加购（cart→purchase≈{c2p:.2f}），存在未加购直接购买；"
