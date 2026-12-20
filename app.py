@@ -136,24 +136,19 @@ HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
-# ================= 侧边栏（仅显示模式；品类改到①页内） =================
-st.sidebar.header("显示模式")
-defense_mode = st.sidebar.toggle(
-    "答辩 / 研究细节",
-    value=False,
-    help="关闭=访客易读；打开=展示数据边界、指标口径、JSON 校验等全部分析成果。",
-)
-st.sidebar.caption(
-    "品类筛选只在「① 避雷建议」页内；"
-    "②③④ 与侧边栏品类无关。"
-)
-
-# 30 秒导览（访客默认可见）
+# 30 秒导览 + 显示模式（主区；不再占用侧边栏）
 st.success(
     "**30 秒怎么看**：① 打开「避雷建议」并在本页选品类 → "
     "看退货原因与 AI 建议 → "
     "②③④ 看平台转化 / 风险预测 / 研究说明（不必先选品类）。"
 )
+defense_mode = st.toggle(
+    "答辩 / 研究细节",
+    value=False,
+    help="关闭=访客易读；打开=数据边界、指标口径、JSON 校验等研究细节。",
+    key="defense_mode_toggle",
+)
+st.caption("默认关闭即可；答辩或写报告时再打开。")
 
 if defense_mode:
     with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
