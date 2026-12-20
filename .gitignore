@@ -40,7 +40,10 @@ data/raw/
 !outputs/tables/appendix_cross_vertical_returns.csv
 !outputs/tables/appendix_cross_vertical_returns.md
 !outputs/tables/category_funnel_dataset_search.md
+!outputs/tables/rees46_category_funnel.csv
+!outputs/tables/rees46_category_funnel_meta.csv
 !outputs/theory_model.md
+!scripts/16_build_rees46_category_funnel.py
 
 # 输出结果
 output/

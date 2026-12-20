@@ -53,6 +53,15 @@ evidence_to_display_rows = _prompt_evidence.evidence_to_display_rows
 format_structured_prompt = _prompt_evidence.format_structured_prompt
 resolve_advice_payload = _prompt_evidence.resolve_advice_payload
 
+_rees46 = _load_local("rees46_funnel")
+rees46_funnel_csv_available = _rees46.funnel_csv_available
+rees46_load_funnel_table = _rees46.load_funnel_table
+rees46_load_meta = _rees46.load_meta
+rees46_list_category_options = _rees46.list_category_options
+rees46_get_category_row = _rees46.get_category_row
+rees46_make_funnel_figure = _rees46.make_category_funnel_figure
+rees46_plain_read = _rees46.plain_read
+
 TABLES_DIR = Path(__file__).resolve().parent / "outputs" / "tables"
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -137,9 +146,9 @@ fashion_categories = load_fashion_category_options()
 
 # 30 秒导览 + 显示模式（主区；不再占用侧边栏）
 st.success(
-    "**30 秒怎么看**：① 打开「避雷建议」并在本页选品类 → "
-    "看退货原因与 AI 建议 → "
-    "②③④ 看平台转化 / 风险预测 / 研究说明（不必先选品类）。"
+    "**30 秒怎么看**：① 避雷建议（选服装品类）→ "
+    "② 天池宏观转化 → "
+    "⑤ 扩展页可按**可读品类名**看漏斗（外部数据，与①不对齐）。"
 )
 defense_mode = st.toggle(
     "答辩 / 研究细节",
@@ -173,13 +182,14 @@ if defense_mode:
 elif CLOUD_DEGRADED and not HAS_FASHION_CSV:
     st.warning("退货数据未加载，词云与预测暂不可用。")
 
-# ================= 顶部标签页（人话命名；分析模块一个不删） =================
-tab_avoidance, tab_behavior, tab_model, tab_theory = st.tabs(
+# ================= 顶部标签页（人话命名；⑤ 为外部可读品类漏斗扩展） =================
+tab_avoidance, tab_behavior, tab_model, tab_theory, tab_rees46 = st.tabs(
     [
         "① 避雷建议",
         "② 购买转化",
         "③ 退货风险预测",
         "④ 研究说明",
+        "⑤ 扩展·按品类漏斗",
     ]
 )
 
@@ -843,4 +853,75 @@ with tab_theory:
     if appendix_md.exists():
         with st.expander("附录全文（口径 · 来源 · 报告写法）", expanded=False):
             st.markdown(appendix_md.read_text(encoding="utf-8"))
+
+# ===========================================================================
+# 标签页五：扩展 · REES46 可读品类漏斗（与①退货细类不对齐）
+# ===========================================================================
+with tab_rees46:
+    st.header("扩展：按可读品类名看购买漏斗")
+    st.warning(
+        "**范围声明**：本页用外部 REES46 多品类行为样本（含 `category_code`，"
+        "如 `apparel.dress`、`electronics.smartphone`）。"
+        "**不是**天池 UserBehavior，也**不能**与①里的连衣裙/裤装退货细类键对齐。"
+        "用途：演示「换品类 → 漏斗数字会变」。"
+    )
+    if not rees46_funnel_csv_available():
+        st.error(
+            "未找到 `outputs/tables/rees46_category_funnel.csv`。"
+            "请运行 `python scripts/16_build_rees46_category_funnel.py --from-hf`。"
+        )
+    else:
+        _r46 = rees46_load_funnel_table()
+        _r46_meta = rees46_load_meta()
+        _opts = rees46_list_category_options(_r46, prefer_apparel=True, min_view=50)
+        # 默认选一个有代表性的：优先 apparel.dress / electronics.smartphone / 一级 electronics
+        _default = 0
+        for prefer in (
+            "apparel.dress",
+            "apparel.jeans",
+            "apparel",
+            "electronics.smartphone",
+            "electronics",
+        ):
+            if prefer in _opts:
+                _default = _opts.index(prefer)
+                break
+        code = st.selectbox(
+            "选择可读品类（一级汇总或细类）",
+            _opts,
+            index=_default,
+            key="rees46_category_code",
+            help="一级如 apparel / electronics；细类如 apparel.dress。",
+        )
+        row = rees46_get_category_row(code, _r46)
+        st.success("**这意味着什么**：" + rees46_plain_read(row))
+        fig_r46 = rees46_make_funnel_figure(row)
+        st.plotly_chart(fig_r46, use_container_width=True)
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("浏览 view", f"{int(row['view']):,}")
+        m2.metric("加购 cart", f"{int(row['cart']):,}")
+        m3.metric("购买 purchase", f"{int(row['purchase']):,}")
+        v2p = row.get("view_to_purchase")
+        m4.metric(
+            "浏览→购买",
+            f"{float(v2p):.2%}" if pd.notna(v2p) else "—",
+        )
+        with st.expander("本页数据口径", expanded=defense_mode):
+            st.markdown(
+                f"- 来源：`{_r46_meta.get('source', 'REES46')}`\n"
+                f"- 事件样本约 `{_r46_meta.get('n_events_raw', '—')}` 条"
+                f"（`{_r46_meta.get('sample_note', '')}`）\n"
+                f"- 有 `category_code` 的事件约 "
+                f"`{_r46_meta.get('n_events_with_category_code', '—')}`；"
+                f"品类数 `{_r46_meta.get('n_category_codes', '—')}`\n"
+                "- 部分品类（尤其 apparel）在本样本中 **cart 很少、purchase 仍有**："
+                "存在跳过购物车直接购买，解读加购转化时需谨慎。\n"
+                "- 重建命令：`python scripts/16_build_rees46_category_funnel.py --from-hf`"
+            )
+            st.dataframe(
+                _r46.sort_values("view", ascending=False).head(30),
+                use_container_width=True,
+                hide_index=True,
+            )
 
