@@ -212,7 +212,12 @@ def test_h1(df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
         "rho_incidence": float(rho_i),
         "p_incidence": float(p_i),
         "n_categories": int(len(valid2)),
-        "supported": bool(rho > 0 and p < 0.05) or bool(rho_i > 0 and p_i < 0.05),
+        "gap_share_min": float(valid2["gap_share_among_returns"].min()),
+        "gap_share_max": float(valid2["gap_share_among_returns"].max()),
+        "return_rate_min": float(valid2["return_rate"].min()),
+        "return_rate_max": float(valid2["return_rate"].max()),
+        # 只认主检验 gap_share。incidence≈退货率×几乎不变的落差占比，不能单独判支持。
+        "supported": bool(rho > 0 and p < 0.05),
         "primary_test": (
             "spearman(return_rate, gap_share_among_returns) with n_returned>=30; "
             "bootstrap 95% CI on ρ (category resample)"
@@ -441,10 +446,23 @@ def write_summary(h1: dict, h2: dict, h3: dict, statements: pd.DataFrame) -> Non
         "## H1 结果",
         "",
         f"- 检验：{h1['primary_test']}",
-        f"- Spearman(ρ) gap_share vs return_rate = **{h1['rho_share']:.4f}**，p=**{h1['p_share']:.4g}**（品类数={h1['n_categories']}）",
-        f"- ρ(share) bootstrap 95%CI = **[{h1['rho_share_ci95'][0]:.4f}, {h1['rho_share_ci95'][1]:.4f}]**（小样本效应量区间）",
-        f"- Spearman(ρ) gap_incidence vs return_rate = **{h1['rho_incidence']:.4f}**，p=**{h1['p_incidence']:.4g}**",
-        f"- 结论：{flag(h1['supported'])}",
+        f"- 主检验 Spearman(ρ) gap_share vs return_rate = **{h1['rho_share']:.4f}**，p=**{h1['p_share']:.4g}**（品类数={h1['n_categories']}）",
+        f"- ρ(share) bootstrap 95%CI = **[{h1['rho_share_ci95'][0]:.4f}, {h1['rho_share_ci95'][1]:.4f}]**（区间很宽，效应大小不稳定）",
+        (
+            f"- 各品类「到手不符」占退货原因约 **{h1['gap_share_min']:.1%}–{h1['gap_share_max']:.1%}**，彼此几乎一样；"
+            f"退货率约 **{h1['return_rate_min']:.1%}–{h1['return_rate_max']:.1%}**。"
+            "相关主要来自这几个百分点里的排序，不是落差结构明显不同。"
+            if "gap_share_min" in h1
+            else "- 各品类落差占比非常接近，相关建立在很小的比例差上。"
+        ),
+        (
+            f"- 附：gap_incidence vs return_rate 的 ρ=**{h1['rho_incidence']:.4f}**"
+            " **不另作支持**。落差占比都接近九成时，发生率≈退货率×常数，高相关是算术结果。"
+        ),
+        "- 预注册规则（ρ>0 且 p<0.05）：数值上过线。",
+        "- 对外结论：**不写成「已证实：落差占比越高，退货率越高」。** "
+        "站得住的说法是：这些服装细类的退货，绝大多数是到手和买之前想的不一样；"
+        "品类之间差的是退货率高低，不是落差原因占比。H1 只说明少数品类上排序同向，样本小、占比差异小、置信区间宽。",
         "- 明细：`h1_category_gap_share.csv`",
         "",
         "## H2 结果",
@@ -469,7 +487,7 @@ def write_summary(h1: dict, h2: dict, h3: dict, statements: pd.DataFrame) -> Non
         "",
         "| 假设 | 结论 |",
         "|---|---|",
-        f"| H1 | {'支持' if h1['supported'] else '未支持'} |",
+        f"| H1 | {'规则过线，实质证据弱（n=%s）' % h1['n_categories'] if h1['supported'] else '未过线'} |",
         f"| H2 | {'支持' if h2['supported'] else '未支持'} |",
         f"| H3 | {'支持' if h3['supported'] else '未支持'}（FDR：{'支持' if h3.get('supported_fdr') else '未支持'}） |",
         "",
