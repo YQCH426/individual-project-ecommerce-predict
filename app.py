@@ -127,53 +127,41 @@ def load_reason_freq_cached(category_code: str):
 
 
 st.title("🛒 电商消费避雷透视镜")
-st.markdown("选一个服装品类，看清**为什么容易退**，并得到**下单前避雷建议**。")
+st.markdown("先选上方功能页签；在 **① 避雷建议** 里再选服装品类，看清为什么容易退。")
 
 # ---------- 数据可用性（Cloud 无大 CSV 时自动降级） ----------
 HAS_FASHION_CSV = FASHION_RETURNS_CSV.exists()
 HAS_USER_BEHAVIOR_CSV = user_behavior_csv_available()
 HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
-
-# ================= 侧边栏 =================
-st.sidebar.header("① 先选品类")
 fashion_categories = load_fashion_category_options()
-if fashion_categories:
-    category = st.sidebar.selectbox(
-        "服装 / 时尚细类",
-        fashion_categories,
-        format_func=category_label,
-        help="只影响：退货词云、AI 建议。不影响「购买转化」页的平台总漏斗。",
-    )
-    category_cn = category_label(category)
-else:
-    category = None
-    category_cn = "（未加载到退货品类）"
-    st.sidebar.warning("未找到 fashion_returns_master.csv，品类筛选暂不可用。")
 
-st.sidebar.divider()
+# ================= 侧边栏（仅显示模式；品类改到①页内） =================
 st.sidebar.header("显示模式")
 defense_mode = st.sidebar.toggle(
     "答辩 / 研究细节",
     value=False,
     help="关闭=访客易读；打开=展示数据边界、指标口径、JSON 校验等全部分析成果。",
 )
-st.sidebar.caption("默认关闭即可浏览；老师/答辩时再打开细节。")
+st.sidebar.caption(
+    "品类筛选只在「① 避雷建议」页内；"
+    "②③④ 与侧边栏品类无关。"
+)
 
 # 30 秒导览（访客默认可见）
 st.success(
-    f"**30 秒怎么看**：① 左侧选品类（当前 **{category_cn}**）→ "
-    "② 本页看退货原因与 AI 建议 → "
-    "③ 想看平台整体转化 / 预测模型 / 假设检验，再点下方其他页签。"
+    "**30 秒怎么看**：① 打开「避雷建议」并在本页选品类 → "
+    "看退货原因与 AI 建议 → "
+    "②③④ 看平台转化 / 风险预测 / 研究说明（不必先选品类）。"
 )
 
 if defense_mode:
     with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
         st.markdown(
-            "- **退货侧**（词云 / AI / 预测）：`fashion_returns_master.csv` 服装/时尚 10 细类；"
-            "**不含**男装、美妆、数码。\n"
+            "- **退货侧**（词云 / AI）：`fashion_returns_master.csv` 服装/时尚 10 细类；"
+            "**不含**男装、美妆、数码。品类选择**仅在①页**。\n"
             "- **行为侧**（购买转化页）：匿名 `category_id` 宏观漏斗，**不与**服装细类硬对齐。\n"
-            "- 侧边栏品类**只**驱动退货侧模块；转化漏斗数字不变是预期行为。"
+            "- **③ 预测**用表单自填特征，不依赖①的品类选择。"
         )
         if CLOUD_DEGRADED:
             _deg_bits = []
@@ -205,8 +193,23 @@ tab_avoidance, tab_behavior, tab_model, tab_theory = st.tabs(
 # 标签页一：避雷建议（词云 + AI 优先；宏观漏斗收到底部，成果不删）
 # ===========================================================================
 with tab_avoidance:
+    st.subheader("先选要看的服装品类")
+    st.caption("只影响本页的词云与 AI 建议；② 购买转化、③ 预测、④ 研究说明不依赖这里。")
+    if fashion_categories:
+        category = st.selectbox(
+            "服装 / 时尚细类",
+            fashion_categories,
+            format_func=category_label,
+            key="avoidance_category",
+            help="换品类后，下方退货原因与避雷建议会更新。",
+        )
+        category_cn = category_label(category)
+    else:
+        category = None
+        category_cn = "（未加载到退货品类）"
+        st.warning("未找到 fashion_returns_master.csv，品类筛选暂不可用。")
+
     st.header(f"当前品类：{category_cn}")
-    st.caption("换左侧品类后，下面的词云与 AI 建议会跟着变。")
 
     # ---------- ① 退货原因（访客第一眼） ----------
     st.subheader("退货原因：大家为什么退")
@@ -312,7 +315,7 @@ with tab_avoidance:
         if beh.get("available"):
             abandon = beh.get("cart_abandon_rate")
             st.caption(
-                "平台背景（与左侧品类无关）："
+                "平台背景（与本页所选品类无关）："
                 + (
                     f"加购后约 {float(abandon):.0%} 最终没买——"
                     if abandon is not None and pd.notna(abandon)
@@ -437,7 +440,7 @@ with tab_avoidance:
     ):
         st.caption(
             "这是全站匿名行为汇总，用来理解「加购后很多人没买」。"
-            "换左侧连衣裙/裤装时，这里的数字**不会变**——详情见「② 购买转化」。"
+            "换本页服装品类时，这里的数字**不会变**——详情见「② 购买转化」。"
         )
         _macro_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
         if _macro_csv.exists():
@@ -498,7 +501,7 @@ with tab_behavior:
     st.header("平台整体：浏览 → 加购 → 收藏 → 购买")
     st.info(
         "**一句话**：很多人加购后没买完——这是平台总转化，"
-        "**不是**左侧某个服装细类的专属漏斗。"
+        "**不是**「① 避雷建议」里某个服装细类的专属漏斗。"
     )
     if defense_mode:
         with st.expander("数据边界（答辩）", expanded=True):
