@@ -10,7 +10,6 @@ import streamlit as st
 st.set_page_config(page_title="电商消费避雷透视镜", page_icon="🛒", layout="wide")
 
 import pandas as pd
-import plotly.express as px
 import matplotlib.pyplot as plt
 import jieba
 from openai import OpenAI
