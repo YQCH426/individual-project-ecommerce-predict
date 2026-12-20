@@ -142,9 +142,9 @@ HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
-# 首页第一屏数字（能记住的三个量）
-_hero_orders = "约 5 万"
-_hero_rr = "约 28%"
+# 首页数字：从汇总表读真实合计（本公开表恰好 50000 行，不是页面凑整）
+_hero_orders = "50,000"
+_hero_rr = "28.1%"
 _hero_auc = "0.69 → 0.83"
 _cat_sum = TABLES_DIR / "category_level_summary.csv"
 if _cat_sum.exists():
@@ -155,7 +155,7 @@ if _cat_sum.exists():
             _n_ret = int(_cs["n_returned"].sum())
             if _n_ord > 0:
                 _hero_orders = f"{_n_ord:,}"
-                _hero_rr = f"{_n_ret / _n_ord:.0%}"
+                _hero_rr = f"{_n_ret / _n_ord * 100:.1f}%"
     except Exception:
         pass
 _funnel_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
@@ -172,83 +172,52 @@ if _funnel_csv.exists():
 st.markdown(
     """
 <style>
-.hero-band {
-  background: linear-gradient(135deg, #0F2C3A 0%, #1A4A5C 55%, #2B6A6E 100%);
-  border-radius: 16px;
-  padding: 1.35rem 1.5rem 1.15rem 1.5rem;
-  color: #F7FBFB;
-  margin-bottom: 0.85rem;
+.home-wrap {
+  background: #F4F1F7;
+  border: 1px solid #D9D0E3;
+  border-radius: 10px;
+  padding: 1.15rem 1.25rem 1rem 1.25rem;
+  margin-bottom: 0.75rem;
+  color: #2C2436;
 }
-.hero-kicker {
-  letter-spacing: 0.14em;
-  font-size: 0.72rem;
-  opacity: 0.78;
-  margin-bottom: 0.35rem;
+.home-wrap h1 {
+  font-size: 2.15rem !important;
+  font-weight: 750 !important;
+  line-height: 1.22 !important;
+  margin: 0 0 0.55rem 0 !important;
+  color: #3D2F4F !important;
 }
-.hero-title {
-  font-size: 1.7rem;
-  font-weight: 700;
-  line-height: 1.25;
-  margin: 0 0 0.4rem 0;
+.home-wrap .sub {
+  font-size: 1.05rem;
+  line-height: 1.55;
+  color: #5A4E68;
+  margin: 0 0 0.85rem 0;
+  max-width: 48rem;
 }
-.hero-sub {
-  font-size: 1.02rem;
-  opacity: 0.92;
-  margin: 0 0 0.95rem 0;
-  max-width: 46rem;
-}
-.hero-metrics {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-.hero-metric {
-  background: rgba(255,255,255,0.10);
-  border: 1px solid rgba(255,255,255,0.16);
-  border-radius: 12px;
-  padding: 0.7rem 0.85rem;
-}
-.hero-metric .num {
-  font-size: 1.35rem;
-  font-weight: 700;
-  line-height: 1.2;
-}
-.hero-metric .lab {
-  font-size: 0.78rem;
-  opacity: 0.82;
-  margin-top: 0.2rem;
-}
-@media (max-width: 720px) {
-  .hero-metrics { grid-template-columns: 1fr; }
-  .hero-title { font-size: 1.35rem; }
+.home-wrap .note {
+  font-size: 0.82rem;
+  color: #7A6E8A;
+  margin-top: 0.55rem;
 }
 </style>
-<div class="hero-band">
-  <div class="hero-kicker">ONLINE SHOPPING · 避雷透视</div>
-  <div class="hero-title">付款前，先看清这类商品别人为什么退</div>
-  <p class="hero-sub">
-    这是网购里的一件事：下单前会犹豫，到手后又常和页面上想的不一样。
-    退货细账用服装订单（原因写得最清楚）；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
+<div class="home-wrap">
+  <h1>付款前，先看清这类商品别人为什么退</h1>
+  <p class="sub">
+    网购里两件事：下单前会犹豫，到手后又常和详情页想的不一样。
+    退货原因用服装订单算细账（字段最清楚）；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
   </p>
-  <div class="hero-metrics">
-    <div class="hero-metric">
-      <div class="num">__ORDERS__</div>
-      <div class="lab">服装订单（退货主数据）</div>
-    </div>
-    <div class="hero-metric">
-      <div class="num">__RR__</div>
-      <div class="lab">主数据退货率</div>
-    </div>
-    <div class="hero-metric">
-      <div class="num">__AUC__</div>
-      <div class="lab">加上尺码/评价后，预测 AUC</div>
-    </div>
-  </div>
 </div>
-""".replace("__ORDERS__", _hero_orders)
-    .replace("__RR__", _hero_rr)
-    .replace("__AUC__", _hero_auc),
+""",
     unsafe_allow_html=True,
+)
+
+m1, m2, m3 = st.columns(3)
+m1.metric("服装订单（退货主数据）", _hero_orders)
+m2.metric("主数据退货率", _hero_rr)
+m3.metric("加上尺码/评价后 AUC", _hero_auc)
+st.caption(
+    f"订单数来自 `fashion_returns_master` 合计（本公开表正好 {_hero_orders} 行，不是页面凑整）；"
+    f"退货率 = 退货单 / 订单。AUC 对照见③。"
 )
 
 c_guide, c_mode = st.columns([4, 1.2])
