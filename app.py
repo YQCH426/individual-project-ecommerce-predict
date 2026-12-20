@@ -136,7 +136,6 @@ def load_reason_freq_cached(category_code: str):
 
 
 st.title("🛒 电商消费避雷透视镜")
-st.markdown("先选上方功能页签；在 **① 避雷建议** 里再选服装品类，看清为什么容易退。")
 
 # ---------- 数据可用性（Cloud 无大 CSV 时自动降级） ----------
 HAS_FASHION_CSV = FASHION_RETURNS_CSV.exists()
@@ -145,42 +144,41 @@ HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
-# 30 秒导览 + 显示模式（主区；不再占用侧边栏）
-st.success(
-    "**30 秒怎么看**：① 避雷建议（选服装品类）→ "
-    "② 天池宏观转化 → "
-    "⑤ 扩展页可按**可读品类名**看漏斗（外部数据，与①不对齐）。"
-)
-defense_mode = st.toggle(
-    "答辩 / 研究细节",
-    value=False,
-    help="关闭=访客易读；打开=数据边界、指标口径、JSON 校验等研究细节。",
-    key="defense_mode_toggle",
-)
-st.caption("默认关闭即可；答辩或写报告时再打开。")
+# 导览精简：默认一行；完整路径与边界进折叠 / 答辩模式
+col_guide, col_mode = st.columns([4, 1])
+with col_guide:
+    st.caption("建议路径：**① 避雷** → **② 转化** → 需要时再看 **③④⑤**")
+with col_mode:
+    defense_mode = st.toggle(
+        "答辩细节",
+        value=False,
+        help="关闭=只看结论与图；打开=数据边界、口径、校验等完整研究细节（内容不删，仅展开）。",
+        key="defense_mode_toggle",
+    )
 
-if defense_mode:
-    with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
-        st.markdown(
-            "- **退货侧**（词云 / AI）：`fashion_returns_master.csv` 服装/时尚 10 细类；"
-            "**不含**男装、美妆、数码。品类选择**仅在①页**。\n"
-            "- **行为侧**（购买转化页）：匿名 `category_id` 宏观漏斗，**不与**服装细类硬对齐。\n"
-            "- **③ 预测**用表单自填特征，不依赖①的品类选择。"
-        )
-        if CLOUD_DEGRADED:
-            _deg_bits = []
-            if HAS_FASHION_CSV:
-                _deg_bits.append("退货/预测：**完整**")
-            else:
-                _deg_bits.append("退货/预测：**降级**（缺 fashion CSV）")
-            if HAS_USER_BEHAVIOR_CSV:
-                _deg_bits.append("行为漏斗：**完整**（DuckDB）")
-            elif HAS_OFFLINE_FUNNEL:
-                _deg_bits.append("行为漏斗：**Cloud 离线汇总**（与全量数字一致）")
-            else:
-                _deg_bits.append("行为漏斗：**不可用**")
-            st.warning("运行环境：\n\n- " + "\n- ".join(_deg_bits))
-elif CLOUD_DEGRADED and not HAS_FASHION_CSV:
+with st.expander("怎么逛 · 数据边界（完整说明）", expanded=defense_mode):
+    st.markdown(
+        "- **①**：选服装品类 → 退货原因 + AI 避雷\n"
+        "- **②**：天池**全站**宏观漏斗（与①品类无关）\n"
+        "- **⑤**：外部可读品类漏斗演示（与①**不对齐**）\n"
+        "- **退货侧**：`fashion_returns_master` 服装/时尚 10 细类；不含男装/美妆/数码\n"
+        "- **行为侧**：匿名 `category_id`，不与服装细类硬对齐\n"
+        "- **③ 预测**：表单自填，不依赖①的品类选择"
+    )
+    if CLOUD_DEGRADED:
+        _deg_bits = []
+        if HAS_FASHION_CSV:
+            _deg_bits.append("退货/预测：**完整**")
+        else:
+            _deg_bits.append("退货/预测：**降级**（缺 fashion CSV）")
+        if HAS_USER_BEHAVIOR_CSV:
+            _deg_bits.append("行为漏斗：**完整**（DuckDB）")
+        elif HAS_OFFLINE_FUNNEL:
+            _deg_bits.append("行为漏斗：**Cloud 离线汇总**（与全量数字一致）")
+        else:
+            _deg_bits.append("行为漏斗：**不可用**")
+        st.warning("运行环境：\n\n- " + "\n- ".join(_deg_bits))
+if CLOUD_DEGRADED and not HAS_FASHION_CSV:
     st.warning("退货数据未加载，词云与预测暂不可用。")
 
 # ================= 顶部标签页（人话命名；⑤ 为外部可读品类漏斗扩展） =================
@@ -198,15 +196,13 @@ tab_avoidance, tab_behavior, tab_model, tab_theory, tab_rees46 = st.tabs(
 # 标签页一：避雷建议（词云 + AI；漏斗只在②，避免重复）
 # ===========================================================================
 with tab_avoidance:
-    st.subheader("先选要看的服装品类")
-    st.caption("只影响本页的词云与 AI 建议；② 购买转化、③ 预测、④ 研究说明不依赖这里。")
     if fashion_categories:
         category = st.selectbox(
             "服装 / 时尚细类",
             fashion_categories,
             format_func=category_label,
             key="avoidance_category",
-            help="换品类后，下方退货原因与避雷建议会更新。",
+            help="只影响本页词云与 AI；②③④不依赖这里。",
         )
         category_cn = category_label(category)
     else:
@@ -214,10 +210,8 @@ with tab_avoidance:
         category_cn = "（未加载到退货品类）"
         st.warning("未找到 fashion_returns_master.csv，品类筛选暂不可用。")
 
-    st.header(f"当前品类：{category_cn}")
-
-    # ---------- ① 退货原因（访客第一眼） ----------
-    st.subheader("退货原因：大家为什么退")
+    # ---------- ① 退货原因（访客第一眼：一句话 + 指标 + 图） ----------
+    st.subheader(f"{category_cn} · 为什么容易退")
     evidence = build_structured_evidence(category)
     cat_ev = evidence.get("category_evidence") or {}
     overall_rr = (evidence.get("benchmarks") or {}).get("overall_return_rate")
@@ -231,7 +225,15 @@ with tab_avoidance:
             reason_freq.items(), key=lambda item: item[1], reverse=True
         )
 
-        # 读数卡：先给「相对全库」参照，避免同学觉得「有数但没概念」
+        if freq_sorted:
+            top_reason, top_n = freq_sorted[0]
+            reason_total = sum(v for _, v in freq_sorted) or 1
+            top_share = top_n / reason_total
+            st.success(
+                f"**重点**：退货里最常见是 **「{top_reason}」**"
+                f"（约 {top_share:.0%}）。优先核尺码表与买家秀。"
+            )
+
         if cat_ev.get("return_rate") is not None:
             m1, m2, m3 = st.columns(3)
             m1.metric(
@@ -239,7 +241,7 @@ with tab_avoidance:
                 f"{float(cat_ev['return_rate']):.1%}",
             )
             m2.metric(
-                "全库平均（对照）",
+                "全库平均",
                 f"{float(overall_rr):.1%}" if overall_rr is not None else "—",
                 help="fashion_returns_master 全部服装/时尚细类订单的平均退货率。",
             )
@@ -255,39 +257,31 @@ with tab_avoidance:
                 )
             else:
                 m3.metric("相对全库", "—")
-            st.success(
-                "**这意味着什么**："
-                + (
-                    cat_ev.get("vs_overall_plain")
-                    or describe_vs_overall(
-                        float(cat_ev["return_rate"]),
-                        float(overall_rr) if overall_rr is not None else None,
-                        subject=category_cn,
-                    )
-                )
-            )
 
-        if freq_sorted:
-            top_reason, top_n = freq_sorted[0]
-            reason_total = sum(v for _, v in freq_sorted) or 1
-            top_share = top_n / reason_total
-            st.info(
-                f"**一句话**：在 **{category_cn}** 的退货里，最常见是 **「{top_reason}」**"
-                f"（约占退货原因提及的 {top_share:.0%}，样本退货提及 {reason_total:,} 次）。"
-                f"生活理解：买这类时优先核对尺码表和买家秀，比盯价格更重要。"
-            )
         fig_wc = ra.make_wordcloud_figure(reason_freq)
         st.pyplot(fig_wc)
         plt.close(fig_wc)
-        with st.expander("退货原因频次明细", expanded=defense_mode):
+        with st.expander("退货原因频次 · 相对全库解读", expanded=defense_mode):
+            if cat_ev.get("return_rate") is not None:
+                st.markdown(
+                    "**相对全库**："
+                    + (
+                        cat_ev.get("vs_overall_plain")
+                        or describe_vs_overall(
+                            float(cat_ev["return_rate"]),
+                            float(overall_rr) if overall_rr is not None else None,
+                            subject=category_cn,
+                        )
+                    )
+                )
             st.dataframe(
                 pd.DataFrame(freq_sorted, columns=["退货原因", "出现次数"]),
                 use_container_width=True,
             )
-            if defense_mode:
-                st.caption(
-                    f"样本键：`{category}` · 服装/时尚 10 细类；无独立男装/美妆/数码类目。"
-                )
+            st.caption(
+                f"样本键：`{category}` · 服装/时尚 10 细类；"
+                f"退货提及合计 {sum(v for _, v in freq_sorted):,} 次。"
+            )
     except FileNotFoundError:
         st.info("未找到退货数据文件，跳过词云。")
     except Exception as e:
@@ -295,23 +289,19 @@ with tab_avoidance:
 
     st.divider()
 
-    # ---------- ② AI 避雷 ----------
+    # ---------- AI 避雷 ----------
     st.subheader("AI 避雷建议")
-    st.caption(
-        "面向买家：结合当前品类的退货率与 Top 原因，给出下单前能立刻做的核对动作。"
-        "换品类后应能看出差异（例如鞋看鞋楦，裙看裙长），不是万能套话。"
-    )
 
     evidence_df = evidence_to_display_rows(evidence)
     prompt = format_structured_prompt(evidence)
 
-    with st.expander("先看「数字对照」（不用等 AI）", expanded=True):
+    with st.expander("数字对照（不用等 AI）", expanded=False):
         if cat_ev:
             st.markdown(
                 f"- {cat_ev.get('vs_overall_plain') or '—'}\n"
                 f"- 退货里期望落差（尺码/版型/色差等）约占 "
                 f"**{float(cat_ev.get('gap_share_among_returns') or 0):.0%}**"
-                "——多数不是「单纯不想要了」，而是货与预期不符。\n"
+                "——多数是货与预期不符。\n"
                 f"- Top 原因：{cat_ev.get('top_return_reasons') or '—'}"
             )
         else:
@@ -320,20 +310,19 @@ with tab_avoidance:
         if beh.get("available"):
             abandon = beh.get("cart_abandon_rate")
             st.caption(
-                "平台背景（与本页所选品类无关）："
+                "平台背景（与本页品类无关）："
                 + (
-                    f"加购后约 {float(abandon):.0%} 最终没买——"
+                    f"加购后约 {float(abandon):.0%} 最终没买；"
                     if abandon is not None and pd.notna(abandon)
                     else ""
                 )
-                + "很多人下单前会犹豫，详情见「② 购买转化」。"
+                + "详见 ②。"
             )
 
-    with st.expander("查看本条建议依据的证据表", expanded=defense_mode):
+    with st.expander("本条建议的证据表 / Prompt", expanded=defense_mode):
         st.dataframe(evidence_df, use_container_width=True, hide_index=True)
-        if defense_mode:
-            st.markdown("**将发送给模型的 Prompt**")
-            st.code(prompt, language="markdown")
+        st.markdown("**将发送给模型的 Prompt**")
+        st.code(prompt, language="markdown")
 
     def _render_advice_result(result: dict, title: str) -> None:
         data = result.get("data") or {}
@@ -436,24 +425,18 @@ with tab_avoidance:
                     )
                     _render_advice_result(result, "避雷建议（接口失败 · 回退模板）")
 
-    st.caption("想看平台浏览→加购→下单漏斗，请打开 **② 购买转化**（与本页品类无关）。")
-
 # ===========================================================================
 # 标签页二：购买转化（分析成果保留；文案访客化）
 # ===========================================================================
 with tab_behavior:
     st.header("平台整体：浏览 → 加购 → 收藏 → 购买")
-    st.info(
-        "**一句话**：很多人加购后没买完——这是平台总转化，"
-        "**不是**「① 避雷建议」里某个服装细类的专属漏斗。"
-    )
-    if defense_mode:
-        with st.expander("数据边界（答辩）", expanded=True):
-            st.markdown(
-                "- 行为侧只有匿名数字 `category_id`（约九千个），无中文品类名。\n"
-                "- **不与**退货侧连衣裙/裤装等细类硬对齐。\n"
-                "- Cloud 无 3GB `UserBehavior.csv` 时，用已入库全量汇总表，数字与本地全扫一致。"
-            )
+    st.caption("全站宏观漏斗 · **不是**①里某个服装细类的专属数字")
+    with st.expander("数据边界（完整说明）", expanded=defense_mode):
+        st.markdown(
+            "- 行为侧只有匿名数字 `category_id`（约九千个），无中文品类名。\n"
+            "- **不与**退货侧连衣裙/裤装等细类硬对齐。\n"
+            "- Cloud 无 3GB `UserBehavior.csv` 时，用已入库全量汇总表，数字与本地全扫一致。"
+        )
 
     if "behavior_random_state" not in st.session_state:
         st.session_state.behavior_random_state = 42
@@ -500,14 +483,20 @@ with tab_behavior:
         cart_abandon = 1.0 - cart_to_buy if n_cart else 0.0
 
         st.success(
-            f"**这意味着什么**：每 100 次浏览大约只有 **{pv_to_cart * 100:.0f}** 次加购；"
-            f"加购的人里大约 **{cart_abandon * 100:.0f}%** 最终没买完"
-            f"（加购→下单约 {cart_to_buy:.0%}）。"
-            "生活理解：购物车里堆着不结账很常见，不一定是「这个连衣裙」的问题——"
-            "本页是全站匿名汇总。"
+            f"**重点**：每 100 次浏览约 **{pv_to_cart * 100:.0f}** 次加购；"
+            f"加购后约 **{cart_abandon * 100:.0f}%** 没买完"
+            f"（加购→下单 {cart_to_buy:.0%}）。"
         )
         st.plotly_chart(fig_behavior, use_container_width=True)
-        if defense_mode:
+        with st.expander("转化表 · 怎么读 · 引擎口径", expanded=defense_mode):
+            conversion_df = compute_conversion_rates(behavior_meta["counts"])
+            st.dataframe(conversion_df, use_container_width=True)
+            st.markdown(
+                f"- **浏览 → 加购 ≈ {pv_to_cart:.1%}**：大部分浏览不会进购物车。\n"
+                f"- **加购 → 下单 ≈ {cart_to_buy:.1%}**（约 {cart_abandon:.0%} 弃单）："
+                "对应「下单前感知风险 → 放弃购买」。\n"
+                "- 退货原因回 **①**；两套数据不要硬贴成同一品类。"
+            )
             engine = behavior_meta.get("engine", "duckdb")
             st.caption(
                 f"引擎：{engine} ｜ "
@@ -516,18 +505,6 @@ with tab_behavior:
                 f"覆盖：{float(behavior_meta.get('sample_ratio') or 0):.0%}"
                 + (" ｜ 已降级离线汇总" if behavior_meta.get("degraded") else "")
             )
-        st.subheader("各阶段数量与转化率")
-        conversion_df = compute_conversion_rates(behavior_meta["counts"])
-        st.dataframe(conversion_df, use_container_width=True)
-        st.subheader("怎么读这张图")
-        st.markdown(
-            f"""
-            - **浏览 → 加购 ≈ {pv_to_cart:.1%}**：大部分浏览不会进购物车。
-            - **加购 → 下单 ≈ {cart_to_buy:.1%}**（约 {cart_abandon:.0%} 弃单）：
-              对应「下单前感知风险 → 放弃购买」。
-            - 退货原因请回 **① 避雷建议**；本页只提供行为侧背景，两套数据不要硬贴成同一品类。
-            """
-        )
     else:
         st.warning(f"用户行为漏斗生成失败：{behavior_meta.get('error')}")
 
@@ -536,19 +513,14 @@ with tab_behavior:
 # ===========================================================================
 with tab_model:
     st.header("退货风险预测")
-    st.info(
-        "**一句话**：用历史订单训练模型，估计「这笔单会不会退」；"
-        "下面可先玩风险速查，再展开看准确率与特征重要性。"
-    )
-    if defense_mode:
-        with st.expander("建模口径（答辩）", expanded=True):
-            st.markdown(
-                """
-                - 数据：`fashion_returns_master.csv`；预测 `returned`；与行为漏斗分离。
-                - 时点：`pre_decision`=浏览阶段；`at_order`=加下单瞬间尺码等；`return_reason` 永不入模。
-                - 防泄漏：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准分档。
-                """
-            )
+    st.caption("先加载模型 → 玩风险速查 → 需要时再展开效果图与口径")
+    with st.expander("建模口径（完整说明）", expanded=defense_mode):
+        st.markdown(
+            "- 数据：`fashion_returns_master.csv`；预测 `returned`；与行为漏斗分离。\n"
+            "- 时点：`pre_decision`=浏览阶段；`at_order`=加下单瞬间尺码等；"
+            "`return_reason` 永不入模。\n"
+            "- 防泄漏：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准分档。"
+        )
 
     model_result = None
     # 底层仍是 pre_decision / at_order / basic（与开题时点一致）；仅展示文案分访客/答辩
@@ -610,11 +582,11 @@ with tab_model:
 
         # ---------- 互动演示提前：访客先理解「能干什么」 ----------
         st.subheader("互动：单笔订单风险速查")
-        st.caption(
-            "这是演示：拖动滑条看风险怎么变。"
-            "没填的字段会用训练集典型值补全；不是你的真实账号数据。"
-            "参照：本数据全库退货率大约 28%；「历史退货率」滑到 0.5+ 通常会明显抬高风险。"
-        )
+        with st.expander("表单怎么填（可选说明）", expanded=False):
+            st.markdown(
+                "- 演示用：未填字段用训练集典型值补全，不是真实账号。\n"
+                "- 全库退货率约 28%；「历史退货率」滑到 0.5+ 通常会明显抬高风险。"
+            )
 
         category_options = sorted(model_result.data["category"].astype(str).unique())
         fit_options = sorted(model_result.data["fit_type"].astype(str).unique())
@@ -694,64 +666,65 @@ with tab_model:
             )
 
         st.divider()
-        st.subheader("模型效果与解释")
-        st.caption(
-            "准确率=判对比例；AUC=区分「会退/不退」的能力（越接近 1 越好）；"
-            "特征重要性=哪些信息对预测最有用。"
-        )
+        # 默认只留摘要指标；图与明细进折叠，答辩模式自动展开
+        metric_columns = st.columns(4)
+        metric_columns[0].metric("准确率", f"{metrics['accuracy']:.0%}")
+        metric_columns[1].metric("AUC", f"{metrics['auc']:.3f}")
+        metric_columns[2].metric("F1", f"{metrics['f1']:.0%}")
+        metric_columns[3].metric("精确率", f"{metrics['precision']:.0%}")
 
-        metric_columns = st.columns(6)
-        metric_columns[0].metric("准确率", f"{metrics['accuracy']:.2%}")
-        metric_columns[1].metric("精确率", f"{metrics['precision']:.2%}")
-        metric_columns[2].metric("召回率", f"{metrics['recall']:.2%}")
-        metric_columns[3].metric("F1", f"{metrics['f1']:.2%}")
-        metric_columns[4].metric("AUC", f"{metrics['auc']:.4f}")
-        metric_columns[5].metric("Brier", f"{cal.get('brier', float('nan')):.4f}")
-
-        if defense_mode:
+        with st.expander("模型效果图 · 全量指标 · 特征重要性", expanded=defense_mode):
+            st.caption(
+                "准确率=判对比例；AUC=区分会退/不退（越近 1 越好）；"
+                "特征重要性=哪些信息对预测最有用。"
+            )
+            more = st.columns(3)
+            more[0].metric("召回率", f"{metrics['recall']:.2%}")
+            more[1].metric("Brier", f"{cal.get('brier', float('nan')):.4f}")
+            more[2].metric(
+                "ECE",
+                f"{cal.get('ece', float('nan')):.4f}",
+            )
             st.caption(
                 f"特征集 `{model_result.feature_set}` ｜ "
                 f"原始特征 {len(model_result.feature_columns or [])} ｜ "
                 f"F1 阈值 {model_result.decision_threshold:.2f} ｜ "
                 f"分档 {model_result.risk_band_low:.2f}/{model_result.risk_band_high:.2f} ｜ "
-                f"ECE {cal.get('ece', float('nan')):.4f} ｜ "
                 f"训练 {model_result.train_size:,} / 测试 {model_result.test_size:,}"
             )
-
-        if model_result.construct_importance is not None:
-            with st.expander("构念 / 决策时点重要性份额", expanded=defense_mode):
+            if model_result.construct_importance is not None:
+                st.markdown("**构念 / 决策时点重要性份额**")
                 st.dataframe(
                     model_result.construct_importance,
                     use_container_width=True,
                 )
-
-        cm_column, roc_column = st.columns(2)
-        with cm_column:
-            st.markdown("**混淆矩阵**")
-            fig_cm = plot_confusion_matrix(model_result.confusion)
-            st.pyplot(fig_cm)
-            plt.close(fig_cm)
-            tn, fp, fn, tp = model_result.confusion.ravel()
-            st.caption(
-                f"正确识别退货 {tp} 笔，漏报 {fn} 笔，误报 {fp} 笔，"
-                f"正确识别未退货 {tn} 笔。"
+            cm_column, roc_column = st.columns(2)
+            with cm_column:
+                st.markdown("**混淆矩阵**")
+                fig_cm = plot_confusion_matrix(model_result.confusion)
+                st.pyplot(fig_cm)
+                plt.close(fig_cm)
+                tn, fp, fn, tp = model_result.confusion.ravel()
+                st.caption(
+                    f"正确识别退货 {tp} 笔，漏报 {fn} 笔，误报 {fp} 笔，"
+                    f"正确识别未退货 {tn} 笔。"
+                )
+            with roc_column:
+                st.markdown("**ROC 曲线**")
+                fig_roc = plot_roc_curve(
+                    model_result.y_test,
+                    model_result.y_proba,
+                    metrics["auc"],
+                )
+                st.pyplot(fig_roc)
+                plt.close(fig_roc)
+                st.caption("曲线越靠近左上角，区分能力越强。")
+            st.markdown("**哪些因素最影响退货预测**")
+            fig_importance = plot_feature_importance(
+                model_result.importance_df, top_n=15
             )
-        with roc_column:
-            st.markdown("**ROC 曲线**")
-            fig_roc = plot_roc_curve(
-                model_result.y_test,
-                model_result.y_proba,
-                metrics["auc"],
-            )
-            st.pyplot(fig_roc)
-            plt.close(fig_roc)
-            st.caption("曲线越靠近左上角，区分能力越强。")
-
-        st.markdown("**哪些因素最影响退货预测**")
-        fig_importance = plot_feature_importance(model_result.importance_df, top_n=15)
-        st.pyplot(fig_importance)
-        plt.close(fig_importance)
-        with st.expander("特征重要性明细（Top 20）", expanded=defense_mode):
+            st.pyplot(fig_importance)
+            plt.close(fig_importance)
             importance_table = model_result.importance_df.head(20)[
                 ["feature_cn", "importance"]
             ].rename(columns={"feature_cn": "特征", "importance": "重要性"})
@@ -770,12 +743,10 @@ with tab_model:
 # ===========================================================================
 with tab_theory:
     st.header("研究说明：假设 · 时点 · 证据")
-    st.info(
-        "**一句话**：两阶段都在讲「感知风险 / 期望落差」；"
+    st.success(
+        "**重点**：两阶段都在讲「感知风险 / 期望落差」；"
         "行为漏斗与服装退货是**两套数据**，不做硬贴品类。"
     )
-    if defense_mode:
-        st.caption("明细由离线脚本写入 `outputs/tables/`；打开「答辩 / 研究细节」可对照口径。")
 
     hyp_path = TABLES_DIR / "hypothesis_tests_summary.md"
     upgrade_path = TABLES_DIR / "theory_tech_upgrade_acceptance.md"
@@ -784,15 +755,15 @@ with tab_theory:
     thr_csv = TABLES_DIR / "risk_threshold_calibration.csv"
     h3_csv = TABLES_DIR / "h3_proxy_association.csv"
 
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.subheader("假设检验 H1–H3")
+    with st.expander("假设检验 H1–H3（全文）", expanded=defense_mode):
         if hyp_path.exists():
             st.markdown(hyp_path.read_text(encoding="utf-8"))
         else:
-            st.info("尚未生成 hypothesis_tests_summary.md，请运行 scripts/02_test_hypotheses.py")
-    with col_b:
-        st.subheader("决策时点升级验收")
+            st.info(
+                "尚未生成 hypothesis_tests_summary.md，请运行 scripts/02_test_hypotheses.py"
+            )
+
+    with st.expander("决策时点升级验收（全文）", expanded=defense_mode):
         if upgrade_path.exists():
             st.markdown(upgrade_path.read_text(encoding="utf-8"))
         else:
@@ -801,30 +772,28 @@ with tab_theory:
                 "请运行 scripts/15_theory_tech_upgrade.py"
             )
 
-    st.subheader("模型对照与校准表")
-    if timing_metrics.exists():
-        st.dataframe(pd.read_csv(timing_metrics), use_container_width=True)
-    else:
-        st.caption("暂无 decision_timing_model_metrics.csv")
-    if construct_csv.exists():
-        st.subheader("构念 / 时点重要性")
-        st.dataframe(pd.read_csv(construct_csv), use_container_width=True)
-    if thr_csv.exists():
-        st.subheader("风险阈值校准")
-        st.dataframe(pd.read_csv(thr_csv), use_container_width=True)
-    if h3_csv.exists():
-        with st.expander("H3 代理明细（含 FDR）", expanded=defense_mode):
+    with st.expander("模型对照 · 构念重要性 · 阈值校准 · H3 明细", expanded=defense_mode):
+        st.caption("明细来自 `outputs/tables/` 离线脚本产物。")
+        if timing_metrics.exists():
+            st.markdown("**决策时点模型指标**")
+            st.dataframe(pd.read_csv(timing_metrics), use_container_width=True)
+        else:
+            st.caption("暂无 decision_timing_model_metrics.csv")
+        if construct_csv.exists():
+            st.markdown("**构念 / 时点重要性**")
+            st.dataframe(pd.read_csv(construct_csv), use_container_width=True)
+        if thr_csv.exists():
+            st.markdown("**风险阈值校准**")
+            st.dataframe(pd.read_csv(thr_csv), use_container_width=True)
+        if h3_csv.exists():
+            st.markdown("**H3 代理明细（含 FDR）**")
             st.dataframe(pd.read_csv(h3_csv), use_container_width=True)
 
     # ---------- 附录：跨品类对照（不进主模型） ----------
     appendix_csv = TABLES_DIR / "appendix_cross_vertical_returns.csv"
     appendix_md = TABLES_DIR / "appendix_cross_vertical_returns.md"
-    st.subheader("附录：美妆 / 数码 / 男装对照（不进主模型）")
-    st.caption(
-        "用来回答「为什么服装细类换来换去仍像尺码」："
-        "合身主导是服装行业常态；美妆（色号功效）和数码（功能兼容）才是异质对照。"
-        "下列为行业基准 + 本项目实测，**未**混进随机森林。"
-    )
+    st.subheader("附录：美妆 / 数码 / 男装对照")
+    st.caption("行业对照 · **未**混进主模型；回答「为何服装总像尺码问题」")
     if appendix_csv.exists():
         _app_df = pd.read_csv(appendix_csv)
         show_cols = [
@@ -860,12 +829,15 @@ with tab_theory:
 # ===========================================================================
 with tab_rees46:
     st.header("扩展：按可读品类名看购买漏斗")
-    st.warning(
-        "**范围声明**：本页用外部 REES46 多品类行为样本（含可读品类名，"
-        "如「服装 · 连衣裙」「电子 · 智能手机」）。"
-        "**不是**天池 UserBehavior，也**不能**与①里的连衣裙/裤装退货细类键对齐。"
-        "用途：演示「换品类 → 漏斗数字会变」。"
-    )
+    st.caption("外部 REES46 · 演示「换品类漏斗会变」· **不能**与①退货细类键对齐")
+    with st.expander("范围声明（完整）", expanded=defense_mode):
+        st.markdown(
+            "- 本页用外部 REES46 多品类行为样本（可读品类名，"
+            "如「服装 · 连衣裙」「电子 · 智能手机」）。\n"
+            "- **不是**天池 UserBehavior。\n"
+            "- **不能**与①里的连衣裙/裤装退货细类键对齐。\n"
+            "- 用途：演示换品类后漏斗数字如何变化。"
+        )
     if not rees46_funnel_csv_available():
         st.error(
             "未找到 `outputs/tables/rees46_category_funnel.csv`。"
@@ -908,21 +880,21 @@ with tab_rees46:
         )
         code = _label_to_code[_picked]
         row = rees46_get_category_row(code, _r46)
-        st.caption(f"原始类目码：`{code}`")
-        st.success("**这意味着什么**：" + rees46_plain_read(row))
+        st.success("**重点**：" + rees46_plain_read(row))
         fig_r46 = rees46_make_funnel_figure(row)
         st.plotly_chart(fig_r46, use_container_width=True)
 
         m1, m2, m3, m4 = st.columns(4)
-        m1.metric("浏览 view", f"{int(row['view']):,}")
-        m2.metric("加购 cart", f"{int(row['cart']):,}")
-        m3.metric("购买 purchase", f"{int(row['purchase']):,}")
+        m1.metric("浏览", f"{int(row['view']):,}")
+        m2.metric("加购", f"{int(row['cart']):,}")
+        m3.metric("购买", f"{int(row['purchase']):,}")
         v2p = row.get("view_to_purchase")
         m4.metric(
             "浏览→购买",
             f"{float(v2p):.2%}" if pd.notna(v2p) else "—",
         )
-        with st.expander("本页数据口径", expanded=defense_mode):
+        with st.expander("本页数据口径 · 原始类目码", expanded=defense_mode):
+            st.caption(f"原始类目码：`{code}`")
             st.markdown(
                 f"- 来源：`{_r46_meta.get('source', 'REES46')}`\n"
                 f"- 事件样本约 `{_r46_meta.get('n_events_raw', '—')}` 条"
@@ -930,7 +902,7 @@ with tab_rees46:
                 f"- 有 `category_code` 的事件约 "
                 f"`{_r46_meta.get('n_events_with_category_code', '—')}`；"
                 f"品类数 `{_r46_meta.get('n_category_codes', '—')}`\n"
-                "- 部分品类（尤其 apparel）在本样本中 **cart 很少、purchase 仍有**："
+                "- 部分品类（尤其服装）在本样本中 **cart 很少、purchase 仍有**："
                 "存在跳过购物车直接购买，解读加购转化时需谨慎。\n"
                 "- 重建命令：`python scripts/16_build_rees46_category_funnel.py --from-hf`"
             )
