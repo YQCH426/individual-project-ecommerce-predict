@@ -176,32 +176,40 @@ st.markdown(
   background: #F4F1F7;
   border: 1px solid #D9D0E3;
   border-radius: 10px;
-  padding: 1.15rem 1.25rem 1rem 1.25rem;
+  padding: 1.2rem 1.3rem 1.05rem 1.3rem;
   margin-bottom: 0.75rem;
   color: #2C2436;
 }
-.home-wrap h1 {
-  font-size: 2.15rem !important;
-  font-weight: 750 !important;
-  line-height: 1.22 !important;
-  margin: 0 0 0.55rem 0 !important;
+.home-wrap .brand {
+  font-size: 2.55rem !important;
+  font-weight: 800 !important;
+  line-height: 1.15 !important;
+  margin: 0 0 0.45rem 0 !important;
   color: #3D2F4F !important;
+  letter-spacing: 0.01em;
+}
+.home-wrap .tagline {
+  font-size: 1.22rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #5B4A72;
+  margin: 0 0 0.45rem 0;
 }
 .home-wrap .sub {
-  font-size: 1.05rem;
+  font-size: 1.02rem;
   line-height: 1.55;
   color: #5A4E68;
-  margin: 0 0 0.85rem 0;
+  margin: 0;
   max-width: 48rem;
 }
-.home-wrap .note {
-  font-size: 0.82rem;
-  color: #7A6E8A;
-  margin-top: 0.55rem;
+@media (max-width: 720px) {
+  .home-wrap .brand { font-size: 2rem !important; }
+  .home-wrap .tagline { font-size: 1.08rem; }
 }
 </style>
 <div class="home-wrap">
-  <h1>付款前，先看清这类商品别人为什么退</h1>
+  <div class="brand">电商消费避雷透视镜</div>
+  <p class="tagline">付款前，先看清这类商品别人为什么退</p>
   <p class="sub">
     网购里两件事：下单前会犹豫，到手后又常和详情页想的不一样。
     退货原因用服装订单算细账（字段最清楚）；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
