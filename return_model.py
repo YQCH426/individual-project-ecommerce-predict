@@ -890,10 +890,16 @@ def business_conclusions(result: ReturnModelResult, top_n: int = 5) -> List[str]
     metrics = result.metrics
 
     # 指标层面的整体结论
+    auc = float(metrics["auc"])
+    if auc >= 0.8:
+        rank_note = "这套特征下 AUC 到了 0.8 左右，能把更可能退的单排到前面。"
+    else:
+        rank_note = "这套特征的 AUC 不到 0.8，排序能力有限（下单前方案看不到下单瞬间的尺码偏差）。"
     conclusions: List[str] = [
-        f"**整体表现**：测试集准确率 {metrics['accuracy']:.2%}、召回率 {metrics['recall']:.2%}、"
-        f"F1 {metrics['f1']:.2%}、AUC {metrics['auc']:.4f}。"
-        f"AUC 接近或超过 0.8 说明模型对退货订单具备较好的排序与筛查能力。"
+        f"**整体表现**：当前随机森林准确率 {metrics['accuracy']:.2%}、召回率 {metrics['recall']:.2%}、"
+        f"F1 {metrics['f1']:.2%}、AUC {metrics['auc']:.4f}。{rank_note}"
+        "同一全特征划分上，逻辑回归 AUC 约 0.837、随机森林约 0.834，排序打平；"
+        "不要把随机森林说成明显更强。"
     ]
 
     # 特征重要性结论

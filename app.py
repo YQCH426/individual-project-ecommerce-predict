@@ -544,9 +544,39 @@ with tab_behavior:
 with tab_model:
     st.header("退货风险预测")
     st.info(
-        "**一句话**：用历史订单训练模型，估计「这笔单会不会退」；"
-        "下面可先玩风险速查，再展开看准确率与特征重要性。"
+        "**一句话**：用历史订单估计「这笔单会不会退」。"
+        "互动演示用随机森林，是为了同时看哪些信息在起作用；"
+        "它的排序能力并不比逻辑回归更强。"
     )
+    _cmp_path = TABLES_DIR / "model_comparison_metrics.csv"
+    if _cmp_path.exists():
+        _cmp = pd.read_csv(_cmp_path)
+        _name = {
+            "interpretable_rule_baseline": "简单规则",
+            "logistic_regression": "逻辑回归",
+            "random_forest": "随机森林",
+        }
+        _cmp_show = _cmp.copy()
+        _cmp_show["模型"] = _cmp_show["model"].map(_name).fillna(_cmp_show["model"])
+        _keep = ["模型", "accuracy", "auc", "f1", "recall"]
+        _cmp_show = _cmp_show[_keep].rename(
+            columns={
+                "accuracy": "准确率",
+                "auc": "AUC（排序）",
+                "f1": "F1",
+                "recall": "召回（判成会退）",
+            }
+        )
+        for _col in ("准确率", "AUC（排序）", "F1", "召回（判成会退）"):
+            _cmp_show[_col] = _cmp_show[_col].map(lambda v: f"{float(v):.3f}")
+        st.dataframe(_cmp_show, use_container_width=True, hide_index=True)
+        st.caption(
+            "同一划分、全部 22 个特征。"
+            "逻辑回归 AUC 0.837，随机森林 0.834，排序打平；"
+            "森林准确率更高（79.8% 对 76.3%），但更少把订单判成会退（召回 0.61 对 0.74）。"
+            "去掉尺码、版型、评价这些信息后，两种模型都会明显变差，拉开差距的是特征，不是算法。"
+            "下面按钮训练的是你选的那一套特征：默认「下单前可得」看不到下单瞬间的尺码偏差，分数会低于这张全特征表。"
+        )
     if defense_mode:
         with st.expander("建模口径（答辩）", expanded=True):
             st.markdown(
@@ -610,9 +640,10 @@ with tab_model:
         cal = model_result.calibration or {}
 
         st.success(
-            f"**模型摘要**：测试集准确率约 **{metrics['accuracy']:.0%}**，"
+            f"**当前这套随机森林**：准确率约 **{metrics['accuracy']:.0%}**，"
             f"AUC **{metrics['auc']:.3f}**，F1 **{metrics['f1']:.0%}**"
-            f"（特征方案：{_fs_labels.get(model_result.feature_set, model_result.feature_set)}）。"
+            f"（{_fs_labels.get(model_result.feature_set, model_result.feature_set)}）。"
+            "全特征上它没有明显强过逻辑回归，对照见上方。"
         )
 
         # ---------- 互动演示提前：访客先理解「能干什么」 ----------
