@@ -146,18 +146,22 @@ CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
 # 30 秒导览 + 显示模式（主区；不再占用侧边栏）
+# 大众先看人话路径；开关打开后才是给老师的口径与边界，正文引导不删。
 st.success(
-    "**30 秒怎么看**：① 避雷建议（选服装品类）→ "
-    "② 天池宏观转化 → "
-    "⑤ 扩展页可按**可读品类名**看漏斗（外部数据，与①不对齐）。"
+    "**建议这样看**：① 选一件衣服，看大家为什么退、下单前怎么核对 → "
+    "② 看全站从「看了」到「买了」，有多少人加进购物车却没下单 → "
+    "⑤ 再换裙子、手机等具体品类，看购买过程差在哪"
+    "（这是另一套公开数据，数字不能和①的退货直接比）。"
 )
 defense_mode = st.toggle(
-    "答辩 / 研究细节",
+    "研究细节（给老师 / 写报告）",
     value=False,
-    help="关闭=访客易读；打开=数据边界、指标口径、JSON 校验等研究细节。",
+    help="关闭=大众能跟着看的版本；打开=数据从哪来、能不能和服装退货对上、指标怎么算。",
     key="defense_mode_toggle",
 )
-st.caption("默认关闭即可；答辩或写报告时再打开。")
+st.caption(
+    "展示顺序：先关着走一遍上面三步；老师要追问「数据能不能对上」时再打开。"
+)
 
 if defense_mode:
     with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
@@ -775,7 +779,7 @@ with tab_theory:
         "行为漏斗与服装退货是**两套数据**，不做硬贴品类。"
     )
     if defense_mode:
-        st.caption("明细由离线脚本写入 `outputs/tables/`；打开「答辩 / 研究细节」可对照口径。")
+        st.caption("明细由离线脚本写入 `outputs/tables/`；打开上方「研究细节」可对照口径。")
 
     hyp_path = TABLES_DIR / "hypothesis_tests_summary.md"
     upgrade_path = TABLES_DIR / "theory_tech_upgrade_acceptance.md"
