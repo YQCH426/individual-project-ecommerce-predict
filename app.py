@@ -309,7 +309,7 @@ with tab_avoidance:
     evidence_df = evidence_to_display_rows(evidence)
     prompt = format_structured_prompt(evidence)
 
-    with st.expander("先看「数字对照」（不用等 AI）", expanded=True):
+    with st.expander("数字对照（退货率和原因，不用等 AI）", expanded=False):
         if cat_ev:
             st.markdown(
                 f"- {cat_ev.get('vs_overall_plain') or '—'}\n"
@@ -449,10 +449,10 @@ with tab_avoidance:
 # 标签页二：购买转化（分析成果保留；文案访客化）
 # ===========================================================================
 with tab_behavior:
-    st.header("平台整体：浏览 → 加购 → 收藏 → 购买")
+    st.header("全站：看了多少，加购多少，最后买了多少")
     st.info(
-        "**一句话**：很多人加购后没买完——这是平台总转化，"
-        "**不是**「① 避雷建议」里某个服装细类的专属漏斗。"
+        "**先看这个**：很多人把东西放进购物车后没买完。"
+        "这是整个平台的数（天池行为数据的汇总），不是①里某件衣服自己的退货。"
     )
     if defense_mode:
         with st.expander("数据边界（答辩）", expanded=True):
@@ -542,11 +542,11 @@ with tab_behavior:
 # 标签页三：退货风险预测（成果全保留；默认先人话 + 互动）
 # ===========================================================================
 with tab_model:
-    st.header("退货风险预测")
+    st.header("这笔单会不会退")
     st.info(
-        "**一句话**：用历史订单估计「这笔单会不会退」。"
-        "互动演示用随机森林，是为了同时看哪些信息在起作用；"
-        "它的排序能力并不比逻辑回归更强。"
+        "**先看这个**：用历史订单估一笔单会不会退。"
+        "下面三种算法比的是排序能力（AUC）：逻辑回归和随机森林差不多；"
+        "滑条演示用随机森林，是为了同时看哪些信息在起作用。"
     )
     _cmp_path = TABLES_DIR / "model_comparison_metrics.csv"
     if _cmp_path.exists():
@@ -807,15 +807,13 @@ with tab_model:
 # 标签页四：研究说明（H1–H3 与验收表全保留）
 # ===========================================================================
 with tab_theory:
-    st.header("研究说明：假设 · 时点 · 证据")
+    st.header("三句话：下单前犹豫，到手对不上，两套数据不要拼成一条")
     st.info(
-        "**一句话**：下单前是犹豫要不要买（感知风险）；"
+        "**先看这个**：下单前是犹豫要不要买（感知风险）；"
         "退货多半是到手和买之前想的不一样"
         "（期望落差：尺码偏大或偏小、版型、颜色、质量）。"
-        "行为漏斗与服装退货是**两套数据**，不做硬贴品类。"
+        "购物车数据和服装退货是两套数，不能说成同一个品类的因果。"
     )
-    if defense_mode:
-        st.caption("明细由离线脚本写入 `outputs/tables/`；打开上方「研究细节」可对照口径。")
 
     hyp_path = TABLES_DIR / "hypothesis_tests_summary.md"
     upgrade_path = TABLES_DIR / "theory_tech_upgrade_acceptance.md"
@@ -824,15 +822,19 @@ with tab_theory:
     thr_csv = TABLES_DIR / "risk_threshold_calibration.csv"
     h3_csv = TABLES_DIR / "h3_proxy_association.csv"
 
-    col_a, col_b = st.columns(2)
-    with col_a:
-        st.subheader("假设检验 H1–H3")
+    st.markdown(
+        "- **H1**：10 个服装品类上，落差占比和退货率同向，但占比都在九成左右，"
+        "只能说规则过线，不能说已经证实「占比越高就越会退」。\n"
+        "- **H2**：加上尺码、版型、评价这些信息后，预测明显变好"
+        "（AUC 大约 0.69 → 0.83）。\n"
+        "- **H3**：下单前看没看评论、尺码表，和后来退不退有关；多重比较校正后仍然成立。"
+    )
+    with st.expander("假设全文与验收明细", expanded=defense_mode):
+        st.caption("给老师看口径时打开；默认不把全文铺在第一屏。")
         if hyp_path.exists():
             st.markdown(hyp_path.read_text(encoding="utf-8"))
         else:
             st.info("尚未生成 hypothesis_tests_summary.md，请运行 scripts/02_test_hypotheses.py")
-    with col_b:
-        st.subheader("决策时点升级验收")
         if upgrade_path.exists():
             st.markdown(upgrade_path.read_text(encoding="utf-8"))
         else:
@@ -841,16 +843,16 @@ with tab_theory:
                 "请运行 scripts/15_theory_tech_upgrade.py"
             )
 
-    st.subheader("模型对照与校准表")
+    st.subheader("换一套信息，预测差多少")
     if timing_metrics.exists():
         st.dataframe(pd.read_csv(timing_metrics), use_container_width=True)
     else:
         st.caption("暂无 decision_timing_model_metrics.csv")
     if construct_csv.exists():
-        st.subheader("构念 / 时点重要性")
+        st.subheader("哪些信息对预测更有用")
         st.dataframe(pd.read_csv(construct_csv), use_container_width=True)
     if thr_csv.exists():
-        st.subheader("风险阈值校准")
+        st.subheader("风险高低怎么分档")
         st.dataframe(pd.read_csv(thr_csv), use_container_width=True)
     if h3_csv.exists():
         with st.expander("H3 代理明细（含 FDR）", expanded=defense_mode):
@@ -859,11 +861,11 @@ with tab_theory:
     # ---------- 附录：跨品类对照（不进主模型） ----------
     appendix_csv = TABLES_DIR / "appendix_cross_vertical_returns.csv"
     appendix_md = TABLES_DIR / "appendix_cross_vertical_returns.md"
-    st.subheader("附录：美妆 / 数码 / 男装对照（不进主模型）")
+    st.subheader("美妆、数码、男装：对照一下，不放进模型")
     st.caption(
-        "用来回答「为什么服装细类换来换去仍像尺码」："
-        "合身主导是服装行业常态；美妆（色号功效）和数码（功能兼容）才是异质对照。"
-        "下列为行业基准 + 本项目实测，**未**混进随机森林。"
+        "服装换来换去仍像尺码问题，是这个行业的常态。"
+        "美妆多半是色号和功效，数码多半是功能和兼容，用来对照。"
+        "下面是行业里常见的量和本项目实测，没有混进随机森林。"
     )
     if appendix_csv.exists():
         _app_df = pd.read_csv(appendix_csv)
@@ -899,12 +901,10 @@ with tab_theory:
 # 标签页五：扩展 · REES46 可读品类漏斗（与①退货细类不对齐）
 # ===========================================================================
 with tab_rees46:
-    st.header("扩展：按可读品类名看购买漏斗")
-    st.warning(
-        "**范围声明**：本页用外部 REES46 多品类行为样本（含可读品类名，"
-        "如「服装 · 连衣裙」「电子 · 智能手机」）。"
-        "**不是**天池 UserBehavior，也**不能**与①里的连衣裙/裤装退货细类键对齐。"
-        "用途：演示「换品类 → 漏斗数字会变」。"
+    st.header("换一个能读懂的品类，看购买过程差在哪")
+    st.info(
+        "**先看这个**：换手机、裙子这些叫得出名字的品类，从浏览到购买的数字会变。"
+        "这是另一套公开数据（REES46），不是天池购物车，也不能和①的退货对上。"
     )
     if not rees46_funnel_csv_available():
         st.error(
