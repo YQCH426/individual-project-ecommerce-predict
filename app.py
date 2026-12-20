@@ -185,7 +185,7 @@ tab_avoidance, tab_behavior, tab_model, tab_theory = st.tabs(
 )
 
 # ===========================================================================
-# 标签页一：避雷建议（词云 + AI 优先；宏观漏斗收到底部，成果不删）
+# 标签页一：避雷建议（词云 + AI；漏斗只在②，避免重复）
 # ===========================================================================
 with tab_avoidance:
     st.subheader("先选要看的服装品类")
@@ -426,68 +426,7 @@ with tab_avoidance:
                     )
                     _render_advice_result(result, "避雷建议（接口失败 · 回退模板）")
 
-    st.divider()
-
-    # ---------- ③ 平台总漏斗（成果保留，但不再抢第一屏） ----------
-    with st.expander(
-        "补充：平台整体购买转化漏斗（与上方所选服装品类无关）",
-        expanded=False,
-    ):
-        st.caption(
-            "这是全站匿名行为汇总，用来理解「加购后很多人没买」。"
-            "换本页服装品类时，这里的数字**不会变**——详情见「② 购买转化」。"
-        )
-        _macro_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
-        if _macro_csv.exists():
-            _macro = pd.read_csv(_macro_csv)
-            funnel_data = dict(
-                number=_macro["count"].astype(int).tolist(),
-                stage=[
-                    f"{r.stage_cn} ({r.stage_en})"
-                    for r in _macro.itertuples()
-                ],
-            )
-            _funnel_note = (
-                f"数据来源：`stage1_sor_macro_funnel.csv`。"
-                f"加购→购买弃单率约 "
-                f"{float(_macro.loc[_macro['stage_en']=='buy', 'abandon_vs_prev'].iloc[0]):.1%}。"
-            )
-        else:
-            _fig_b, _meta_b = load_behavior_funnel_cached(
-                st.session_state.get("behavior_random_state", 42)
-            )
-            if _fig_b is not None and _meta_b.get("counts"):
-                _order = ["pv", "cart", "fav", "buy"]
-                _labels = {
-                    "pv": "浏览 (pv)",
-                    "cart": "加购 (cart)",
-                    "fav": "收藏 (fav)",
-                    "buy": "购买 (buy)",
-                }
-                funnel_data = dict(
-                    number=[int(_meta_b["counts"].get(k, 0)) for k in _order],
-                    stage=[_labels[k] for k in _order],
-                )
-                _funnel_note = (
-                    f"DuckDB 扫描行数 {_meta_b.get('total_rows', 0):,}，"
-                    f"覆盖 {_meta_b.get('sample_ratio', 0):.0%}。"
-                )
-            else:
-                funnel_data = None
-                _funnel_note = _meta_b.get("error", "行为漏斗暂不可用")
-
-        if funnel_data is not None:
-            fig_funnel = px.funnel(
-                funnel_data,
-                x="number",
-                y="stage",
-                title="平台宏观购买转化（全库）",
-            )
-            st.plotly_chart(fig_funnel, use_container_width=True)
-            if defense_mode:
-                st.caption(_funnel_note)
-        else:
-            st.warning(_funnel_note)
+    st.caption("想看平台浏览→加购→下单漏斗，请打开 **② 购买转化**（与本页品类无关）。")
 
 # ===========================================================================
 # 标签页二：购买转化（分析成果保留；文案访客化）
