@@ -52,9 +52,11 @@ data/raw/
 !outputs/tables/model_comparison_metrics.csv
 !outputs/tables/fashion_returns_provenance.md
 !outputs/tables/appendix_public_sources.md
+!outputs/tables/model_acceptance_verdict.md
 !outputs/theory_model.md
 !scripts/16_build_rees46_category_funnel.py
 !scripts/17_build_attribute_slices.py
+!scripts/verify_repro.py
 
 # 输出结果
 output/

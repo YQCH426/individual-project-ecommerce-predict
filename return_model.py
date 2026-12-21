@@ -81,6 +81,8 @@ MODEL_CACHE_DIR = BASE_DIR / "outputs" / "models"
 
 # 随机种子：保证实验结果可复现
 RANDOM_STATE = 42
+# 与离线验收表 / Cloud / 本地统一，避免「报告 0.83、页面 n=80」分叉
+RF_N_ESTIMATORS = 200
 # 与 provenance 一致；加载缓存前校验，避免静默用错数据版本
 EXPECTED_CSV_SHA256 = (
     "b7922475b08340d04c7ccdd50f1239405088ed226ab5b0da6c30fef2a6febcc4"

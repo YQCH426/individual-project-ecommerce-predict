@@ -7,7 +7,7 @@
 > - `UserBehavior.csv`（约 3GB）**不入库** → 行为漏斗页自动改用
 >   `outputs/tables/stage1_sor_macro_funnel.csv`（本地全量聚合结果，数字一致），
 >   顶部会显示「Cloud 降级」横幅；页面不崩溃、不空等扫描。
-> - 退货模型：首次加载训练后写入 `outputs/models/`（运行时缓存，不入库）；同会话靠 Streamlit `cache_resource`。
+> - 退货模型：Cloud / 本地统一 `RF_N_ESTIMATORS=200`（与验收表同口径）；首次加载训练后写入 `outputs/models/`（运行时缓存，不入库）；同会话靠 Streamlit `cache_resource`。报告数字以入库 `model_comparison_metrics.csv` 为准。
 
 ## 1. 登录并新建应用
 

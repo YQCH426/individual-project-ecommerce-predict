@@ -130,9 +130,9 @@ def load_behavior_funnel_cached(random_state: int = 42):
 def load_return_model_cached(feature_set: str = "pre_decision"):
     """
     优先读 outputs/models 磁盘缓存，缺失再训练。
-    Streamlit cache_resource 避免同会话重复加载。
+    Cloud / 本地统一 RF_N_ESTIMATORS，与离线验收表同一超参口径。
     """
-    n_est = 80 if _IS_CLOUD else 200
+    n_est = int(getattr(_return_model, "RF_N_ESTIMATORS", 200))
     return train_or_load_return_model(
         feature_set=feature_set, n_estimators=n_est
     )
@@ -994,12 +994,13 @@ with tab_model:
             _cmp_show[_col] = _cmp_show[_col].map(lambda v: f"{float(v):.3f}")
         st.dataframe(_cmp_show, use_container_width=True, hide_index=True)
         st.caption(
-            "同一划分、全部 22 个特征。"
+            "上表来自入库验收文件 `model_comparison_metrics.csv`（报告数字真源："
+            "random_state=42，test_size=0.2，22 特征，泄漏列已剔除）。"
             "逻辑回归 AUC 0.837，随机森林 0.834，排序打平；"
             "森林准确率更高（79.8% 对 76.3%），但更少把订单判成会退（召回 0.61 对 0.74）。"
-            "去掉尺码、版型、评价这些信息后，两种模型都会明显变差，拉开差距的是特征，不是算法。"
-            "下面按钮训练的是你选的那一套特征：默认「下单前可得」看不到下单瞬间的尺码偏差，分数会低于这张全特征表。"
-            "以上 AUC/准确率为本研究仓库复现指标，不是外部 Kaggle/天池竞赛官方排名。"
+            "下面「加载模型」用同一超参口径（RF 树数=200）；"
+            "默认「下单前可得」看不到下单瞬间尺码偏差，分数会低于这张全特征表。"
+            "以上为仓库复现指标，不是外部竞赛官方排名。"
         )
     if defense_mode:
         with st.expander("建模口径（答辩）", expanded=True):
@@ -1292,6 +1293,15 @@ with tab_theory:
         """
     )
 
+    st.subheader("研究局限性（答辩口径）")
+    st.markdown(
+        """
+1. **主表无稳定官方 dataset URL**：复现以仓库 SHA-256 + `data_dictionary.csv` + 验收表为准，不编造下载页。  
+2. **三套数据不可键对齐**：服装退货微数据 / 天池匿名行为 / REES46 可读品类漏斗各答各的，禁止拼成「某连衣裙弃购=退货」。  
+3. **AI 与风险分为统计/属性代理**：非某品牌专属退货率，也非对单笔真实下单的担保；报告数字以 `outputs/tables/model_comparison_metrics.csv` 等入库表为准。
+        """
+    )
+
     hyp_path = TABLES_DIR / "hypothesis_tests_summary.md"
     upgrade_path = TABLES_DIR / "theory_tech_upgrade_acceptance.md"
     timing_metrics = TABLES_DIR / "decision_timing_model_metrics.csv"
@@ -1373,10 +1383,6 @@ with tab_theory:
     if appendix_md.exists():
         with st.expander("附录全文（口径 · 来源 · 报告写法）", expanded=False):
             st.markdown(appendix_md.read_text(encoding="utf-8"))
-    _pub_src = TABLES_DIR / "appendix_public_sources.md"
-    if _pub_src.exists():
-        with st.expander("有官方链接的公开对照源（不进主模型）", expanded=False):
-            st.markdown(_pub_src.read_text(encoding="utf-8"))
     _pub_src = TABLES_DIR / "appendix_public_sources.md"
     if _pub_src.exists():
         with st.expander("有官方链接的公开对照源（不进主模型）", expanded=False):

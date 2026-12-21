@@ -128,6 +128,13 @@ individual-project-ecommerce-predict/
 ## 单独运行 / 测试
 
 ```bash
+python scripts/verify_repro.py  # 哈希 + 验收表 AUC 一键核对
 python return_model.py          # 训练并导出图表到 output/
-python -m pytest tests/ -q      # 关键单测
+python -m pytest tests/ -q      # 单测（含可复现回归）
 ```
+
+Cloud / 本地随机森林统一 `RF_N_ESTIMATORS=200`；报告对照数字以 `outputs/tables/model_comparison_metrics.csv` 为准。
+
+交付范围见 [`SCOPE.md`](SCOPE.md)（本机其它课程文件未跟踪、不计入本项目）。
+
+CI：推送到 `main` 时 GitHub Actions 跑 `verify_repro` + `pytest`。
