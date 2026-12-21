@@ -459,14 +459,45 @@ with tab_avoidance:
     _parsed = parse_product_query(_pq)
     if st.session_state.get("ai_query_synced") != _pq:
         st.session_state.ai_query_synced = _pq
+        # 仅同步文案中直接写出的表内属性；品牌档次绝不静默写入
         if _parsed.get("fabric"):
             st.session_state.ai_fabric = _parsed["fabric"]
         if _parsed.get("fit_type"):
             st.session_state.ai_fit = _parsed["fit_type"]
-        if _parsed.get("is_premium") is not None:
-            st.session_state.ai_premium = str(int(_parsed["is_premium"]))
         if _parsed.get("length_hint"):
             st.session_state.ai_length = _parsed["length_hint"]
+
+    _brand_sug = _parsed.get("brand_suggestion")
+    if _brand_sug:
+        _alias = _brand_sug.get("matched_alias") or _brand_sug.get("brand_id")
+        _bits = []
+        if _brand_sug.get("tier_hint") is not None:
+            _bits.append(
+                "精选档" if int(_brand_sug["tier_hint"]) == 1 else "普通档"
+            )
+        if _brand_sug.get("fit_hint"):
+            _bits.append(FIT_CN.get(str(_brand_sug["fit_hint"]), str(_brand_sug["fit_hint"])))
+        if _brand_sug.get("fabric_hint"):
+            _bits.append(
+                FABRIC_CN.get(str(_brand_sug["fabric_hint"]), str(_brand_sug["fabric_hint"]))
+            )
+        st.info(
+            f"知识库识别到「{_alias}」。"
+            + (("建议对照：" + "、".join(_bits) + "。") if _bits else "")
+            + "主表无品牌列，**不会**自动改档次或算「该品牌退货率」。"
+            + (f" {_brand_sug.get('checklist_cn') or ''}")
+        )
+        if st.button("按知识库建议填入细化条件", key="ai_apply_brand_suggestion"):
+            if _brand_sug.get("tier_hint") is not None:
+                st.session_state.ai_premium = str(int(_brand_sug["tier_hint"]))
+            if _brand_sug.get("fit_hint"):
+                st.session_state.ai_fit = str(_brand_sug["fit_hint"])
+            if _brand_sug.get("fabric_hint"):
+                st.session_state.ai_fabric = str(_brand_sug["fabric_hint"])
+            st.session_state.ai_brand_confirmed = _alias
+            st.rerun()
+    elif st.session_state.get("ai_brand_confirmed") and not _pq:
+        st.session_state.ai_brand_confirmed = None
 
     _inferred_cat = _parsed.get("inferred_category")
     # 冲突提示在确定 ai_category 前先用 session 当前值
@@ -498,8 +529,8 @@ with tab_avoidance:
 
     def _prem_label(code: str) -> str:
         return {
-            "": "不限 / 自动",
-            "1": "精选/高价档（大牌代理）",
+            "": "不限（不按品牌自动填）",
+            "1": "精选/高价档（表内 is_premium）",
             "0": "普通价位档",
         }.get(code, code)
 
@@ -576,23 +607,22 @@ with tab_avoidance:
         currency="CNY",
         category=ai_category,
     )
+    # 档次只认用户手选或「按知识库建议填入」；标价/品牌不再静默改证据
     if prem_sel != "":
         _is_prem = int(prem_sel)
-    elif _parsed.get("is_premium") is not None:
-        _is_prem = int(_parsed["is_premium"])
-    elif _price_info.get("is_premium") is not None:
-        _is_prem = int(_price_info["is_premium"])
     else:
         _is_prem = None
 
     _notes = list(_parsed.get("notes") or [])
-    if (
-        prem_sel == ""
-        and _parsed.get("is_premium") is None
-        and _price_info.get("note")
-        and _price_info.get("is_premium") is not None
-    ):
-        _notes.append(_price_info["note"])
+    if prem_sel == "" and _price_info.get("note"):
+        _notes.append(
+            f"标价参考（未写入档次）：{_price_info['note']}"
+        )
+    if st.session_state.get("ai_brand_confirmed"):
+        _notes.append(
+            f"已确认知识库建议「{st.session_state.ai_brand_confirmed}」"
+            "（数字仍为品类×属性切片，非品牌专属退货率）"
+        )
 
     _attrs = {
         "fabric": fabric_sel or None,
@@ -957,9 +987,9 @@ with tab_model:
     st.header("这笔单会不会退")
     st.info(
         "**先看这个**：用历史订单估一笔单会不会退。"
-        "默认用「下单前可得」特征，对齐付款前避雷；"
-        "「含下单瞬间尺码」AUC 更高，但是下单后才有的信息。"
-        "表中数字是本仓库复现指标，**不是**外部竞赛官方排名。"
+        "默认「下单前可得」路径 RF AUC 约 **0.72**（付款前避雷）。"
+        "下方对照表是 **22 个全特征**（含下单瞬间尺码等）约 **0.83**，不要当成默认路径分数。"
+        "数字为本仓库复现指标，**不是**外部竞赛排名。"
     )
     st.markdown(
         "本页主表寻源：仓库 `outputs/tables/fashion_returns_provenance.md`"
@@ -1278,10 +1308,10 @@ with tab_theory:
     st.markdown(
         """
 1. **退货建模主表** `fashion_returns_master.csv`  
-   - 寻源说明：`outputs/tables/fashion_returns_provenance.md`（SHA-256 可核验；公开检索未锁定唯一官方 dataset URL）  
-   - 主题相近代码线索（**非**本表下载页）：https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39  
-   - 本项目指标：LR AUC ≈ 0.837，RF AUC ≈ 0.834（同划分；非竞赛名次）  
-   - 有官方链的对照候选（不进主模型）：`outputs/tables/appendix_public_sources.md`
+   - **本项目发布 URL**：https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
+   - 寻源与 SHA-256：`outputs/tables/fashion_returns_provenance.md`（第三方 slug 未锁定；以本仓库发布为准）  
+   - **默认产品路径**：`pre_decision` AUC ≈ 0.72；全特征/含下单瞬间对照 ≈ 0.83（见 timing / comparison 表）  
+   - 品牌知识库：`data/brand_lexicon.csv`（建议确认，非品牌退货率）
 
 2. **宏观行为漏斗**（天池）  
    - https://tianchi.aliyun.com/dataset/649  
@@ -1296,9 +1326,10 @@ with tab_theory:
     st.subheader("研究局限性（答辩口径）")
     st.markdown(
         """
-1. **主表无稳定官方 dataset URL**：复现以仓库 SHA-256 + `data_dictionary.csv` + 验收表为准，不编造下载页。  
-2. **三套数据不可键对齐**：服装退货微数据 / 天池匿名行为 / REES46 可读品类漏斗各答各的，禁止拼成「某连衣裙弃购=退货」。  
-3. **AI 与风险分为统计/属性代理**：非某品牌专属退货率，也非对单笔真实下单的担保；报告数字以 `outputs/tables/model_comparison_metrics.csv` 等入库表为准。
+1. **主表发布页为本仓库 GitHub raw**（非原 Kaggle slug）；SHA-256 + 字典可核验。  
+2. **三套数据不可键对齐**：服装退货 / 天池行为 / REES46 漏斗禁止拼成同一品类因果。  
+3. **默认避雷路径指标是 `pre_decision`（≈0.72）**；≈0.83 为含下单瞬间全特征对照。  
+4. **品牌知识库须确认才写入档次**；禁止输出某品牌专属退货率；风险分非单笔担保。
         """
     )
 

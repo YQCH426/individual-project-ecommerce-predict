@@ -1,5 +1,18 @@
 # fashion_returns_master.csv 落地说明
 
+## 本项目稳定发布 URL（选定 · 自制发布）
+
+下列链接指向**本仓库已校验制品**（可点开下载），不是原 Kaggle 作者 dataset 页：
+
+| 资源 | URL |
+|------|-----|
+| 主表 CSV | https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv |
+| 浏览页 | https://github.com/YQCH426/individual-project-ecommerce-predict/blob/main/fashion_returns_master.csv |
+| 字段字典 | https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/data_dictionary.csv |
+| 仓库 | https://github.com/YQCH426/individual-project-ecommerce-predict |
+
+答辩口径：公开检索未锁定唯一第三方 dataset slug；复现以本项目 GitHub 发布文件 + SHA-256 为准。
+
 ## 可复现制品（本仓库核验）
 
 | 项 | 值 |
@@ -8,37 +21,21 @@
 | 字节数 | `5,431,134` |
 | SHA-256 | `b7922475b08340d04c7ccdd50f1239405088ed226ab5b0da6c30fef2a6febcc4` |
 | shape | `50,000` × `25` |
-| 字段字典 | 同仓库 `data_dictionary.csv` |
+| 字段字典 | `data_dictionary.csv` |
 | 退货率（returned mean） | `0.2813` |
-
-复核命令（任意环境）：
 
 ```bash
 python -c "import hashlib,pathlib; p=pathlib.Path('fashion_returns_master.csv'); print(p.stat().st_size, hashlib.sha256(p.read_bytes()).hexdigest())"
 ```
 
-**口径**：公开检索仍**未锁定唯一官方 dataset URL**；以本仓库已校验 CSV + 字典 + 哈希作为可复现制品。主题相近代码线索（**非**本表下载页）：[sergionefedov/notebook6cc409dd39](https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39)。
+主题相近代码线索（**非**本表官方下载页）：[sergionefedov/notebook6cc409dd39](https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39)。
 
-## 搜索结论（HuggingFace / Kaggle）
+## 搜索结论（第三方平台）
 
-- HuggingFace：`HfApi.list_datasets` 检索 `fashion returns` / `fashion_returns_master` / `return_reason fashion`，**未找到**与本项目 22 特征 + `return_reason` + `returned` 同构的公开数据集。
-- Kaggle：存在同主题 notebook（上链），但公开检索未稳定解析到可匿名下载的 dataset slug；本机亦无 `~/.kaggle/kaggle.json` 时无法 API 重下。
-- 其它 Kaggle 退货集（ReturnIQ、India ecommerce returns、Apparel BI、Fashion Boutique 等）列名与代码硬编码 schema **不一致**，硬映射会引入大量虚构字段，**已排除作为主建模表**；仅可作附录对照（见 `appendix_public_sources.md`）。
-
-## 实际采用来源
-
-- 本地 Kaggle 风格压缩包：`archive.zip`（内含 `fashion_returns_master.csv` + `data_dictionary.csv`）
-- 已复制到项目根：`fashion_returns_master.csv`
-- 字段字典：`data_dictionary.csv`
+- HuggingFace / Kaggle 公开检索**未找到**与本项目 22 特征 + `return_reason` + `returned` 同构且可稳定解析的 dataset slug。
+- 其它公开退货集 schema 不一致，不作主建模表；对照见 `appendix_public_sources.md`。
 
 ## 列校验
 
-- 所需 22 特征全部存在：`True`
-- `return_reason` / `returned` 存在：`True`
-- 额外列：`order_id`（建模时剔除）
-- **无需列名重映射**：源文件列名已与 `return_model.FEATURE_COLUMNS` 对齐。
-
-## category / return_reason
-
-- category: `['accessories', 'activewear', 'dress', 'jacket', 'jeans', 'knitwear', 'lingerie', 'shoes', 't_shirt', 'trousers']`
-- return_reason: `['changed_mind', 'damaged', 'not_returned', 'poor_fit', 'quality_defect', 'size_too_large', 'size_too_small', 'wrong_color']`
+- 所需 22 特征全部存在；`return_reason` / `returned` 存在；`order_id` 建模时剔除。
+- **无品牌列**：品牌知识库见 `data/brand_lexicon.csv`（建议勾选，非品牌退货率）。

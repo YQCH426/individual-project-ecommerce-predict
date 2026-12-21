@@ -7,7 +7,7 @@
 
 | 角色 | 名称 | 官方链接 | 进主模型？ |
 |------|------|----------|------------|
-| 主建模微数据 | `fashion_returns_master.csv` | 无稳定官方 URL；仓库哈希可核验 | **是** |
+| 主建模微数据 | `fashion_returns_master.csv` | [本仓库 raw 发布](https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv)（非原 Kaggle slug） | **是** |
 | 宏观行为漏斗 | 天池 User Behavior | https://tianchi.aliyun.com/dataset/649 | 否（②） |
 | 可读品类漏斗 | REES46 multi-category store | https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store | 否（⑤） |
 

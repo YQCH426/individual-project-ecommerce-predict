@@ -1,0 +1,27 @@
+brand_id,aliases,tier_hint,fit_hint,fabric_hint,checklist_cn,source_note
+lululemon,"露露乐蒙|lululemon|lulu lemon",1,slim,,"核对压缩感、起球、衣长厘米与同身高晒图；评价搜偏小、勒、起球。数字仍按你确认后的品类×属性切片，非该品牌专属退货率。",公开买家社区与品类常识（非主表订单）
+ralph_lauren,"拉夫劳伦|ralph lauren|ralphlauren|polo ralph lauren",1,,,核对版型与专柜/官网尺码差、起球与缩水；合身类落差仍常见。,行业常识
+nike,"耐克|nike",1,,,运动装看透色、线头、洗后变形；尺码对照常穿运动码。,行业常识
+adidas,"阿迪达斯|adidas",1,,,同运动装核对清单；勿写成品牌专属退货率。,行业常识
+arcteryx,"始祖鸟|arc'teryx|arcteryx",1,,,冲锋衣/外套看防水层护理与版型偏大偏小评价。,行业常识
+patagonia,"巴塔哥尼亚|patagonia",1,,,抓绒/外套看起球、缩水与实际厚度。,行业常识
+canada_goose,"加拿大鹅|canada goose",1,,,羽绒服看充绒与袖长；尺码常与常服不同。,行业常识
+gucci,"古驰|gucci",1,,,大牌成衣仍常见合身/色差类落差；核对专柜尺码。,行业常识
+lv,"路易威登|louis vuitton|louisvuitton",1,,,配件/成衣分开看；成衣仍核对版型。,行业常识
+chanel,"香奈儿|chanel",1,,,同大牌成衣核对清单。,行业常识
+dior,"迪奥|dior",1,,,同大牌成衣核对清单。,行业常识
+hermes,"爱马仕|hermes|hermès",1,,,同大牌成衣核对清单。,行业常识
+prada,"普拉达|prada",1,,,同大牌成衣核对清单。,行业常识
+burberry,"巴宝莉|burberry",1,,,同大牌成衣核对清单。,行业常识
+uniqlo,"优衣库|uniqlo",0,,,核对色差、缩水、尺码表是否乱；优先看差评关键词。,行业常识
+zara,"zara",0,,,平价快时尚：色差/缩水/尺码混乱常见。,行业常识
+hm,"h&m|h & m",0,,,同平价快时尚核对清单。,行业常识
+shein,"希音|shein",0,,,同平价快时尚核对清单。,行业常识
+gap,"gap",0,,,同平价快时尚核对清单。,行业常识
+series_define,"define",1,slim,,"Define 式修身压缩：胸围/袖笼、偏小勒腋下、起球；短款再核衣长。",产品线公开描述
+series_align,"align",1,slim,,"Align 式裸感裤：裆缝、腰头滑落；慎按常服裤码。",产品线公开描述
+series_scuba,"scuba",1,oversized,,"Scuba 式卫衣：缩水、起球、实际厚度；宽松按胸围。",产品线公开描述
+series_wunder,"wunder",1,slim,,"Wunder 式训练裤：腰头高度、深蹲滑腰、磨裆透。",产品线公开描述
+series_swiftly,"swiftly",1,slim,,"Swiftly 式速干：透色、袖长、出汗黏身。",产品线公开描述
+series_nulu,"nulu",1,,jersey,Nulu 类裸感面料：起球、勾丝、耐穿长评。,产品线公开描述
+series_everlux,"everlux",1,,polyester,Everlux 类训练面料：透汗、摩擦起球、洗涤缩水。,产品线公开描述

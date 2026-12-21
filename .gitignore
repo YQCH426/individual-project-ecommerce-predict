@@ -16,6 +16,7 @@ UserBehavior.csv
 *.csv
 !fashion_returns_master.csv
 !data_dictionary.csv
+!data/brand_lexicon.csv
 *.xlsx
 *.parquet
 *.pkl
@@ -54,9 +55,25 @@ data/raw/
 !outputs/tables/appendix_public_sources.md
 !outputs/tables/model_acceptance_verdict.md
 !outputs/theory_model.md
+!scripts/00_audit_data_and_mapping.py
+!scripts/01_return_theory_eval.py
+!scripts/02_test_hypotheses.py
+!scripts/02_place_fashion_returns.py
+!scripts/03_category_return_summary.py
+!scripts/04_proxy_return_tests.py
+!scripts/05_category_crosstab_report.py
+!scripts/06_leakage_safe_split.py
+!scripts/07_model_comparison.py
+!scripts/08_feature_ablation.py
+!scripts/09_rf_importance_acceptance.py
+!scripts/15_theory_tech_upgrade.py
 !scripts/16_build_rees46_category_funnel.py
 !scripts/17_build_attribute_slices.py
 !scripts/verify_repro.py
+!scripts/run_acceptance.py
+
+# 本机归档（工作区清理：无关课设/报告移入此处，不入库）
+_local_archive/
 
 # 输出结果
 output/

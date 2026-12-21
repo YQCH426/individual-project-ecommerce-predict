@@ -13,7 +13,7 @@
 
 ## 不计入交付（即使出现在本机工作区）
 
-下列内容可能存在于克隆目录旁或未跟踪文件中，**不属于**本项目评分/复现范围：
+下列内容应放在 **`_local_archive/`**（已 gitignore）或仓库外，**不属于**本项目评分/复现范围：
 
 - 其它课程目录（如 `weeks/`、`sse_point_forecast/`、`star50_week_forecast/`）
 - 本地报告/课件（`.docx`、`.zip`、讲稿等）
@@ -21,4 +21,7 @@
 - 运行时模型缓存 `outputs/models/*.joblib`
 - 约 3GB 的 `UserBehavior.csv`（Cloud 用入库汇总表降级）
 
-复现检查：`python scripts/verify_repro.py` 然后 `python -m pytest tests/ -q`。
+品牌知识库（交付内）：`data/brand_lexicon.csv` — 建议确认，非主表品牌退货率。
+
+复现检查：`python scripts/verify_repro.py` 然后 `python -m pytest tests/ -q`。  
+验收脚本清单：`python scripts/run_acceptance.py`。

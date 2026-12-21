@@ -17,9 +17,11 @@ import return_model as rm  # noqa: E402
 REQUIRED = [
     "fashion_returns_master.csv",
     "data_dictionary.csv",
+    "data/brand_lexicon.csv",
     "outputs/tables/fashion_returns_provenance.md",
     "outputs/tables/model_comparison_metrics.csv",
     "outputs/tables/model_acceptance_verdict.md",
+    "outputs/tables/decision_timing_model_metrics.csv",
 ]
 
 

@@ -12,9 +12,9 @@
 
 | 页签 | 说明 |
 |---|---|
-| **① 避雷建议** | 品类/商品输入 → 退货原因与避雷要点；可选 AI 建议（统计与属性代理，非下单担保） |
+| **① 避雷建议** | 品类/商品输入 → 退货要点；品牌知识库须确认；非品牌专属退货率、非下单担保 |
 | **② 购买转化** | 天池行为宏观漏斗（浏览→加购→收藏→下单） |
-| **③ 退货风险预测** | 默认「下单前可得」特征；对照 LR/RF；互动风险演示 |
+| **③ 退货风险预测** | 默认 `pre_decision`≈0.72；全特征对照≈0.83 须分清 |
 | **④ 研究说明** | 假设验收、**可点击数据源链接**、跨品类附录 |
 | **⑤ 扩展·按品类漏斗** | REES46 可读品类 view→cart→purchase（与①退货细类不对齐） |
 
@@ -25,11 +25,14 @@
 ### ① `fashion_returns_master.csv` —— 服装订单退货（主建模）
 
 - **用途**：退货词云、退货预测、AI 属性切片。
-- **内容**：5 万单；含品类、面料、版型、价格、尺码匹配等，以及 `returned` / `return_reason`。
-- **可复现**：见 [`outputs/tables/fashion_returns_provenance.md`](outputs/tables/fashion_returns_provenance.md)（**SHA-256** + `data_dictionary.csv`）。公开检索**未锁定唯一官方 dataset URL**；相近 notebook 线索：[Fashion Returns Prediction](https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39)（**非**下载页）。
-- **本项目指标**：LR AUC ≈ **0.837**，RF AUC ≈ **0.834**（同划分；见 `outputs/tables/model_comparison_metrics.csv`）。
-- **Cloud**：该文件约 5MB，**已纳入 git**（Streamlit Cloud 需要）；大体积行为 CSV 仍不入库。
-- **附录扩源（不进主模型）**：[`outputs/tables/appendix_public_sources.md`](outputs/tables/appendix_public_sources.md)
+- **内容**：5 万单；含品类、面料、版型、价格、尺码匹配等，以及 `returned` / `return_reason`（**无品牌列**）。
+- **稳定发布 URL（本项目 GitHub）**：  
+  https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
+  （浏览页：[blob/main/…](https://github.com/YQCH426/individual-project-ecommerce-predict/blob/main/fashion_returns_master.csv)；寻源与 SHA-256 见 [`fashion_returns_provenance.md`](outputs/tables/fashion_returns_provenance.md)）
+- **产品路径指标（默认）**：`pre_decision` RF AUC ≈ **0.718**（见 `decision_timing_model_metrics.csv`）。  
+- **全特征对照（含下单瞬间）**：同划分 LR ≈ **0.837** / RF ≈ **0.834**（`model_comparison_metrics.csv`，22 特征）。  
+- **Cloud**：约 5MB **已入库**；行为大 CSV 仍不入库。
+- **品牌**：[`data/brand_lexicon.csv`](data/brand_lexicon.csv) 为知识库建议，须确认后才写入档次；禁止品牌专属退货率。
 
 ### ② 天池 `UserBehavior.csv` —— 淘宝用户行为（漏斗）
 

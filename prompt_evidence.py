@@ -3,7 +3,7 @@ AI 避雷导购：结构化证据组装 + 固定 JSON 输出约定。
 
 证据字段：
   - 品类样本量、退货率、Top 退货原因、期望落差占比
-  - 商品细分：面料 / 版型 / 精选档（品牌代理）切片退货率与 Top 原因
+  - 商品细分：面料 / 版型 / 精选档切片退货率与 Top 原因（品牌仅知识库建议，非主表率）
   - 用户陈述的长短（无字段，仅核对提示）
   - 行为侧宏观：cart 弃单率 / cart→buy / 中位决策间隔（匿名漏斗，不与中文品类对齐）
 
@@ -37,7 +37,8 @@ SYSTEM_PROMPT = (
     "必须严格区分「事前预警」与「事后归因」。"
     "只依据用户消息中的结构化证据作答，禁止编造未给出的统计数字。"
     "若证据含面料/版型/精选档等细分切片，结论必须点到这些切片数字，"
-    "不能只复述大类退货率；数据无具体品牌名时，不得编造某品牌专属退货率。"
+    "不能只复述大类退货率；不得编造某品牌专属退货率。"
+    "若仅有品牌知识库建议且用户未确认档次，不得假装已按该品牌精选档切片。"
     "建议必须具体到当前品类与已识别属性、可当场执行；"
     "禁止空泛套话（如「谨慎下单」「注意风险」），禁止写给商家的话"
     "（如详情页改版、消息推送、运营策略）。"
@@ -134,8 +135,9 @@ LENGTH_BUYER_TIPS = {
     "midi": "核对腰线到下摆长度；中长款看「显矮、卡腿、开叉位置」评价。",
     "long": "核对衣长/裙长与身高；长款看「拖地、开叉、走路绊脚」晒图。",
 }
-# 数据无品牌字段：品牌别名 → 精选/普通档代理。
-# 英文短词必须整词匹配，避免 lv/hm/gap/nike 等误伤普通句子。
+# 品牌/系列知识库路径（独立于主表；禁止据此宣称品牌退货率）
+BRAND_LEXICON_CSV = BASE_DIR / "data" / "brand_lexicon.csv"
+# 兼容旧别名结构（测试/附录）；匹配主路径改走 brand_lexicon.csv
 PREMIUM_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("拉夫劳伦", ("拉夫劳伦", "ralph lauren", "ralphlauren", "polo ralph lauren")),
     ("露露乐蒙", ("露露乐蒙", "lululemon", "lulu lemon")),
@@ -144,7 +146,6 @@ PREMIUM_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("始祖鸟", ("始祖鸟", "arc'teryx", "arcteryx")),
     ("巴塔哥尼亚", ("巴塔哥尼亚", "patagonia")),
     ("加拿大鹅", ("加拿大鹅", "canada goose")),
-    ("盟可睐", ("盟可睐", "moncler")),
     ("古驰", ("古驰", "gucci")),
     ("路易威登", ("路易威登", "louis vuitton", "louisvuitton")),
     ("香奈儿", ("香奈儿", "chanel")),
@@ -152,8 +153,6 @@ PREMIUM_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("爱马仕", ("爱马仕", "hermes", "hermès")),
     ("普拉达", ("普拉达", "prada")),
     ("巴宝莉", ("巴宝莉", "burberry")),
-    ("Max Mara", ("max mara", "maxmara")),
-    ("三宅一生", ("三宅一生", "issey miyake")),
 )
 MASS_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("优衣库", ("优衣库", "uniqlo")),
@@ -161,9 +160,6 @@ MASS_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("H&M", ("h&m", "h & m")),
     ("希音", ("希音", "shein")),
     ("Gap", ("gap",)),
-    ("Old Navy", ("old navy", "oldnavy")),
-    ("Forever 21", ("forever 21", "forever21")),
-    ("全棉时代", ("全棉时代", "purcotton")),
 )
 # 表内价为美元；界面用人民币。全库兜底阈值（品类未知时）
 USD_CNY_RATE = 7.2
@@ -302,6 +298,62 @@ def _kw_hit(raw: str, low: str, kw: str) -> bool:
     return bool(re.search(rf"(?<![a-z0-9]){esc}(?![a-z0-9])", low))
 
 
+@lru_cache(maxsize=1)
+def load_brand_lexicon() -> pd.DataFrame:
+    """读取 data/brand_lexicon.csv；缺失则空表。"""
+    if not BRAND_LEXICON_CSV.exists():
+        return pd.DataFrame()
+    df = pd.read_csv(BRAND_LEXICON_CSV)
+    if "aliases" in df.columns:
+        df = df.copy()
+        df["alias_list"] = df["aliases"].fillna("").map(
+            lambda s: [a.strip() for a in str(s).split("|") if a.strip()]
+        )
+    return df
+
+
+def match_brand_suggestion(text: str | None) -> dict[str, Any] | None:
+    """
+    匹配品牌/系列知识库 → 建议勾选属性（不自动写入证据）。
+    禁止把返回值当成该品牌在主表中的退货率。
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    df = load_brand_lexicon()
+    if df.empty:
+        return None
+    # 长别名优先，减少短词误伤
+    best: dict[str, Any] | None = None
+    best_len = -1
+    for row in df.itertuples(index=False):
+        aliases = getattr(row, "alias_list", None) or []
+        for alias in aliases:
+            if not _kw_hit(raw, low, alias):
+                continue
+            if len(alias) < best_len:
+                continue
+            best_len = len(alias)
+            tier = getattr(row, "tier_hint", None)
+            fit = getattr(row, "fit_hint", None)
+            fab = getattr(row, "fabric_hint", None)
+            best = {
+                "brand_id": str(getattr(row, "brand_id", "")),
+                "matched_alias": alias,
+                "tier_hint": (
+                    int(tier) if tier is not None and str(tier).strip() != "" and not pd.isna(tier) else None
+                ),
+                "fit_hint": str(fit) if fit is not None and str(fit).strip() and not pd.isna(fit) else None,
+                "fabric_hint": (
+                    str(fab) if fab is not None and str(fab).strip() and not pd.isna(fab) else None
+                ),
+                "checklist_cn": str(getattr(row, "checklist_cn", "") or ""),
+                "source_note": str(getattr(row, "source_note", "") or ""),
+            }
+    return best
+
+
 def _match_brand_alias(
     raw: str, low: str, aliases: tuple[tuple[str, tuple[str, ...]], ...]
 ) -> str | None:
@@ -410,18 +462,21 @@ def infer_category_from_text(text: str | None) -> str | None:
 def parse_product_query(text: str | None) -> dict[str, Any]:
     """
     从用户商品描述里解析可对照字段。
-    返回 fabric / fit_type / is_premium / length_hint / brand_mention /
-    series_mention / inferred_category / scenario_tips / notes。
+
+    - 文案中的面料/版型/长短词：可直接识别（对应主表字段或核对提示）。
+    - 品牌/系列：只进 ``brand_suggestion``，**不**自动写入 ``is_premium``；
+      须用户在 UI 确认后才进入切片证据。
     """
     raw = (text or "").strip()
     low = raw.lower()
     out: dict[str, Any] = {
         "fabric": None,
         "fit_type": None,
-        "is_premium": None,
+        "is_premium": None,  # 仅用户显式确认或手选后由 UI 填入
         "length_hint": None,
         "brand_mention": None,
         "series_mention": None,
+        "brand_suggestion": None,
         "inferred_category": None,
         "scenario_tips": [],
         "notes": [],
@@ -430,7 +485,6 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
     if not raw:
         return out
 
-    # 细类推断（与页顶/AI 品类对照用；不自动改键）
     inferred = infer_category_from_text(raw)
     if inferred:
         out["inferred_category"] = inferred
@@ -438,33 +492,7 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
             f"备注推断细类→{CATEGORY_CN.get(inferred, inferred)}（`{inferred}`）"
         )
 
-    # 系列场景（先于通用版型词，便于 Define→slim）
-    series_hit = None
-    for key, meta in SERIES_LEXICON.items():
-        if key in low:
-            series_hit = key
-            out["series_mention"] = key
-            out["notes"].append(
-                f"识别系列场景「{meta.get('label', key)}」→属性代理"
-                "（非该系列专属退货率）"
-            )
-            tip = meta.get("tips")
-            if tip:
-                out["scenario_tips"].append(str(tip))
-            if meta.get("fabric") and not out["fabric"]:
-                out["fabric"] = meta["fabric"]
-            if meta.get("fit_type") and not out["fit_type"]:
-                out["fit_type"] = meta["fit_type"]
-                out["notes"].append(
-                    f"系列默认版型→{FIT_CN.get(str(meta['fit_type']), meta['fit_type'])}"
-                )
-            if meta.get("is_premium") is not None and out["is_premium"] is None:
-                out["is_premium"] = int(meta["is_premium"])
-            if meta.get("length_hint") and not out["length_hint"]:
-                out["length_hint"] = meta["length_hint"]
-            break
-
-    # 面料（长词优先；不用单字「棉」，减少误伤）
+    # 面料 / 版型 / 长短：仅当用户文案直接写出时识别（表内或核对字段）
     fabric_patterns: list[tuple[str, tuple[str, ...]]] = [
         ("cotton_stretch", ("弹力棉", "莱卡", "cotton stretch", "棉氨")),
         ("polyester", ("聚酯", "涤纶", "polyester", "化纤")),
@@ -476,12 +504,11 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
         ("blend", ("混纺", "blend")),
         ("jersey", ("jersey", "汗布")),
     ]
-    if not out["fabric"]:
-        for code, keys in fabric_patterns:
-            if any(_kw_hit(raw, low, k) for k in keys):
-                out["fabric"] = code
-                out["notes"].append(f"识别面料→{FABRIC_CN.get(code, code)}")
-                break
+    for code, keys in fabric_patterns:
+        if any(_kw_hit(raw, low, k) for k in keys):
+            out["fabric"] = code
+            out["notes"].append(f"识别面料→{FABRIC_CN.get(code, code)}")
+            break
 
     fit_patterns: list[tuple[str, tuple[str, ...]]] = [
         ("oversized", ("oversized", "oversize", "宽松", "廓形", "落肩")),
@@ -489,12 +516,11 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
         ("true_to_size", ("正码", "标准版", "true to size", "tts")),
         ("regular", ("常规版", "常规版型", "regular")),
     ]
-    if not out["fit_type"]:
-        for code, keys in fit_patterns:
-            if any(_kw_hit(raw, low, k) for k in keys):
-                out["fit_type"] = code
-                out["notes"].append(f"识别版型→{FIT_CN.get(code, code)}")
-                break
+    for code, keys in fit_patterns:
+        if any(_kw_hit(raw, low, k) for k in keys):
+            out["fit_type"] = code
+            out["notes"].append(f"识别版型→{FIT_CN.get(code, code)}")
+            break
 
     length_patterns: list[tuple[str, tuple[str, ...]]] = [
         ("short", ("短款", "短裙", "短裤", "短上衣", "cropped", "crop")),
@@ -509,36 +535,21 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
             )
             break
 
-    # 品牌：规范名 + 整词匹配；「平价/快时尚」只作档次短语，不算品牌
-    brand_hit = _match_brand_alias(raw, low, PREMIUM_BRAND_ALIASES)
-    if brand_hit:
-        out["is_premium"] = 1
-        out["brand_mention"] = brand_hit
+    # 品牌/系列知识库：只建议，不自动改 is_premium / 切片
+    sug = match_brand_suggestion(raw)
+    if sug:
+        out["brand_suggestion"] = sug
+        out["brand_mention"] = sug.get("matched_alias") or sug.get("brand_id")
+        bid = str(sug.get("brand_id") or "")
+        if bid.startswith("series_"):
+            out["series_mention"] = bid.replace("series_", "", 1)
+        tip = sug.get("checklist_cn")
+        if tip:
+            out["scenario_tips"].append(str(tip))
         out["notes"].append(
-            f"识别品牌「{brand_hit}」→按精选/高价档对照（数据无品牌字段）"
+            f"识别「{out['brand_mention']}」→知识库建议（须确认后才写入档次/版型；"
+            "非该品牌专属退货率）"
         )
-    else:
-        brand_hit = _match_brand_alias(raw, low, MASS_BRAND_ALIASES)
-        if brand_hit:
-            out["is_premium"] = 0
-            out["brand_mention"] = brand_hit
-            out["notes"].append(
-                f"识别品牌「{brand_hit}」→按普通价位档对照（数据无品牌字段）"
-            )
-
-    if out["is_premium"] is None:
-        if any(k in raw for k in ("高端", "大牌", "轻奢", "精品", "设计师")):
-            out["is_premium"] = 1
-            out["notes"].append("识别「高端/大牌」表述→精选档")
-        elif any(k in raw for k in ("平价", "便宜", "百元内", "性价比", "快时尚")):
-            out["is_premium"] = 0
-            out["notes"].append("识别「平价/快时尚」表述→普通档")
-
-    # 系列已暗示精选时补齐
-    if series_hit and out["is_premium"] is None:
-        prem = SERIES_LEXICON[series_hit].get("is_premium")
-        if prem is not None:
-            out["is_premium"] = int(prem)
 
     return out
 
