@@ -18,8 +18,8 @@
 | 项 | 值 |
 |----|-----|
 | 相对路径 | `fashion_returns_master.csv`（项目根） |
-| 字节数 | `5,431,134` |
-| SHA-256 | `b7922475b08340d04c7ccdd50f1239405088ed226ab5b0da6c30fef2a6febcc4` |
+| 字节数 | `5,381,133`（LF；勿用 CRLF 计哈希） |
+| SHA-256 | `418ca35aa9687163825d6e3f4e2431e823f3e14e11fb9bf78c53f81cd1dd2dbd` |
 | shape | `50,000` × `25` |
 | 字段字典 | `data_dictionary.csv` |
 | 退货率（returned mean） | `0.2813` |

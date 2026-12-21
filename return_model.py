@@ -85,7 +85,7 @@ RANDOM_STATE = 42
 RF_N_ESTIMATORS = 200
 # 与 provenance 一致；加载缓存前校验，避免静默用错数据版本
 EXPECTED_CSV_SHA256 = (
-    "b7922475b08340d04c7ccdd50f1239405088ed226ab5b0da6c30fef2a6febcc4"
+    "418ca35aa9687163825d6e3f4e2431e823f3e14e11fb9bf78c53f81cd1dd2dbd"
 )
 
 # 中文字体：让图表标题、坐标轴、中文特征名正常显示

@@ -1,0 +1,8 @@
+# 主表按二进制入库，避免 CRLF/LF 导致 SHA-256 与 CI 不一致
+fashion_returns_master.csv binary
+data_dictionary.csv text eol=lf
+data/brand_lexicon.csv text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

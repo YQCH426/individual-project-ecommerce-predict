@@ -26,7 +26,7 @@ def test_fashion_csv_sha256_matches_provenance():
     import return_model as rm
 
     assert digest == rm.EXPECTED_CSV_SHA256
-    assert csv_path.stat().st_size == 5_431_134
+    assert csv_path.stat().st_size == 5_381_133
 
 
 def test_pre_decision_excludes_size_mismatch():
