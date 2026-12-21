@@ -64,6 +64,7 @@ TABLES = BASE_DIR / "outputs" / "tables"
 CATEGORY_SUMMARY = TABLES / "category_level_summary.csv"
 USER_FUNNEL_EVIDENCE = TABLES / "user_level_funnel_evidence.csv"
 USER_CONVERSION = TABLES / "user_level_conversion_stats.csv"
+ATTRIBUTE_SLICES = TABLES / "attribute_return_slices.csv"
 FASHION_CSV = BASE_DIR / "fashion_returns_master.csv"
 
 CATEGORY_CN = {
@@ -113,6 +114,23 @@ PREMIUM_BRAND_KEYWORDS = (
     "ralph lauren",
     "polo ralph",
     "ralphlauren",
+    "lululemon",
+    "lulu lemon",
+    "露露乐蒙",
+    "lulu",
+    "nike",
+    "耐克",
+    "adidas",
+    "阿迪达斯",
+    "arc'teryx",
+    "arcteryx",
+    "始祖鸟",
+    "patagonia",
+    "巴塔哥尼亚",
+    "canada goose",
+    "加拿大鹅",
+    "moncler",
+    "盟可睐",
     "gucci",
     "古驰",
     "lv",
@@ -143,10 +161,75 @@ MASS_BRAND_KEYWORDS = (
     "h&m",
     "shein",
     "希音",
+    "gap",
+    "old navy",
+    "forever 21",
     "淘宝店",
     "平价",
     "快时尚",
 )
+# 系列/货号场景 → 属性代理（非该系列专属退货率）
+SERIES_LEXICON: dict[str, dict[str, Any]] = {
+    "define": {
+        "label": "Define 式修身压缩上衣",
+        "fit_type": "slim",
+        "is_premium": 1,
+        "tips": (
+            "压缩/修身上衣：对照胸围与袖笼评价，搜「偏小、勒腋下、起球」；"
+            "短款再核对衣长厘米与同身高晒图。"
+        ),
+    },
+    "align": {
+        "label": "Align 式裸感裤/leggings",
+        "fit_type": "slim",
+        "is_premium": 1,
+        "tips": "高弹贴体：看裆缝与腰头滑落评价；慎按常服裤码盲目选。",
+    },
+    "scuba": {
+        "label": "Scuba 式卫衣/抓绒",
+        "fit_type": "oversized",
+        "is_premium": 1,
+        "tips": "抓绒卫衣：看缩水、起球与实际厚度；宽松款按胸围而非习惯码。",
+    },
+    "wunder": {
+        "label": "Wunder 式训练裤",
+        "fit_type": "slim",
+        "is_premium": 1,
+        "tips": "训练紧身裤：核对腰头高度与深蹲是否滑腰；看「磨裆/透」评价。",
+    },
+    "swiftly": {
+        "label": "Swiftly 式速干上衣",
+        "fit_type": "slim",
+        "is_premium": 1,
+        "tips": "速干修身：看透色与袖长；运动出汗后是否黏身。",
+    },
+    "nulu": {
+        "label": "Nulu 类裸感面料",
+        "fabric": "jersey",
+        "is_premium": 1,
+        "tips": "裸感面料易起球/勾丝：优先看「起球、勾纱、耐穿」长评。",
+    },
+    "everlux": {
+        "label": "Everlux 类训练面料",
+        "fabric": "polyester",
+        "is_premium": 1,
+        "tips": "训练面料：看透汗、摩擦起球与洗涤缩水反馈。",
+    },
+}
+CONCERN_OPTIONS: dict[str, str] = {
+    "size_unstable": "尺码不准（偏大/偏小）",
+    "looks_short": "显短 / 衣长不够",
+    "compression": "太紧 / 压缩感不适",
+    "shrink_pill": "缩水 / 起球",
+    "color_diff": "色差 / 和图片不符",
+}
+CONCERN_TIPS: dict[str, str] = {
+    "size_unstable": "评价搜索「偏大」「偏小」「版型」，对照常穿码与尺码表实测围度。",
+    "looks_short": "看详情衣长厘米与同身高晒图；短款重点防「露腰、缩水后更短」。",
+    "compression": "修身/压缩款看「勒、卡、闷」评价；可对比常规版型或放大一码策略。",
+    "shrink_pill": "搜「缩水」「起球」「洗后」；优先看多次洗涤后的真实反馈。",
+    "color_diff": "看自然光实拍与「色差」评价；别只信官方精修主图。",
+}
 MIN_SLICE_N = 40
 RETURN_REASON_CN_LOCAL = {
     "not_returned": "未退货",
@@ -178,10 +261,26 @@ def _load_fashion_attr_frame() -> pd.DataFrame:
     return pd.read_csv(FASHION_CSV, usecols=cols)
 
 
+@lru_cache(maxsize=1)
+def _load_attribute_slices_table() -> pd.DataFrame:
+    if not ATTRIBUTE_SLICES.exists():
+        return pd.DataFrame()
+    return pd.read_csv(ATTRIBUTE_SLICES)
+
+
+def _kw_hit(raw: str, low: str, kw: str) -> bool:
+    if not kw:
+        return False
+    if kw.isascii():
+        return kw.lower() in low
+    return kw in raw
+
+
 def parse_product_query(text: str | None) -> dict[str, Any]:
     """
     从用户商品描述里解析可对照字段。
-    返回 fabric / fit_type / is_premium / length_hint / brand_mention / notes。
+    返回 fabric / fit_type / is_premium / length_hint / brand_mention /
+    series_mention / scenario_tips / notes。
     """
     raw = (text or "").strip()
     low = raw.lower()
@@ -191,11 +290,39 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
         "is_premium": None,
         "length_hint": None,
         "brand_mention": None,
+        "series_mention": None,
+        "scenario_tips": [],
         "notes": [],
         "raw_query": raw,
     }
     if not raw:
         return out
+
+    # 系列场景（先于通用版型词，便于 Define→slim）
+    series_hit = None
+    for key, meta in SERIES_LEXICON.items():
+        if key in low:
+            series_hit = key
+            out["series_mention"] = key
+            out["notes"].append(
+                f"识别系列场景「{meta.get('label', key)}」→属性代理"
+                "（非该系列专属退货率）"
+            )
+            tip = meta.get("tips")
+            if tip:
+                out["scenario_tips"].append(str(tip))
+            if meta.get("fabric") and not out["fabric"]:
+                out["fabric"] = meta["fabric"]
+            if meta.get("fit_type") and not out["fit_type"]:
+                out["fit_type"] = meta["fit_type"]
+                out["notes"].append(
+                    f"系列默认版型→{FIT_CN.get(str(meta['fit_type']), meta['fit_type'])}"
+                )
+            if meta.get("is_premium") is not None and out["is_premium"] is None:
+                out["is_premium"] = int(meta["is_premium"])
+            if meta.get("length_hint") and not out["length_hint"]:
+                out["length_hint"] = meta["length_hint"]
+            break
 
     # 面料（长词优先）
     fabric_patterns: list[tuple[str, tuple[str, ...]]] = [
@@ -209,29 +336,25 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
         ("blend", ("混纺", "blend")),
         ("jersey", ("jersey", "汗布")),
     ]
-    for code, keys in fabric_patterns:
-        if any(k.lower() in low if k.isascii() else k in raw for k in keys):
-            # 「棉」过短：避免误伤「拉夫劳伦」等；要求非 ASCII 键命中或明确英文
-            if code == "cotton" and "棉" in raw and not any(
-                k in raw for k in ("纯棉", "全棉", "棉质", "棉料", "棉混", "弹力棉")
-            ):
-                # 单独一个「棉」仍接受；「针织」不算棉
-                pass
-            out["fabric"] = code
-            out["notes"].append(f"识别面料→{FABRIC_CN.get(code, code)}")
-            break
+    if not out["fabric"]:
+        for code, keys in fabric_patterns:
+            if any(_kw_hit(raw, low, k) for k in keys):
+                out["fabric"] = code
+                out["notes"].append(f"识别面料→{FABRIC_CN.get(code, code)}")
+                break
 
     fit_patterns: list[tuple[str, tuple[str, ...]]] = [
         ("oversized", ("oversized", "oversize", "宽松", "廓形", "落肩")),
-        ("slim", ("修身", "紧身", "slim", "收腰")),
+        ("slim", ("修身", "紧身", "slim", "收腰", "压缩")),
         ("true_to_size", ("正码", "标准版", "true to size", "tts")),
         ("regular", ("常规版", "常规版型", "regular")),
     ]
-    for code, keys in fit_patterns:
-        if any(k.lower() in low if k.isascii() else k in raw for k in keys):
-            out["fit_type"] = code
-            out["notes"].append(f"识别版型→{FIT_CN.get(code, code)}")
-            break
+    if not out["fit_type"]:
+        for code, keys in fit_patterns:
+            if any(_kw_hit(raw, low, k) for k in keys):
+                out["fit_type"] = code
+                out["notes"].append(f"识别版型→{FIT_CN.get(code, code)}")
+                break
 
     length_patterns: list[tuple[str, tuple[str, ...]]] = [
         ("short", ("短款", "短裙", "短裤", "短上衣", "cropped", "crop")),
@@ -239,16 +362,21 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
         ("midi", ("中长", "中长款", "midi", "及膝")),
     ]
     for code, keys in length_patterns:
-        if any(k.lower() in low if k.isascii() else k in raw for k in keys):
+        if any(_kw_hit(raw, low, k) for k in keys):
             out["length_hint"] = code
             out["notes"].append(
                 f"识别长短→{LENGTH_CN.get(code, code)}（数据无长短字段，仅作核对提示）"
             )
             break
 
+    # 品牌：长词优先（按关键词长度降序）
     brand_hit = None
-    for kw in PREMIUM_BRAND_KEYWORDS:
-        if kw.lower() in low or (not kw.isascii() and kw in raw):
+    for kw in sorted(PREMIUM_BRAND_KEYWORDS, key=lambda x: len(x), reverse=True):
+        if _kw_hit(raw, low, kw):
+            # 避免单独 lulu 误伤无品牌英文句；要求词界或中文
+            if kw == "lulu" and "lululemon" not in low and "露露" not in raw:
+                if not re.search(r"\blulu\b", low):
+                    continue
             brand_hit = kw
             out["is_premium"] = 1
             out["brand_mention"] = kw
@@ -257,8 +385,8 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
             )
             break
     if brand_hit is None:
-        for kw in MASS_BRAND_KEYWORDS:
-            if kw.lower() in low or (not kw.isascii() and kw in raw):
+        for kw in sorted(MASS_BRAND_KEYWORDS, key=lambda x: len(x), reverse=True):
+            if _kw_hit(raw, low, kw):
                 brand_hit = kw
                 out["is_premium"] = 0
                 out["brand_mention"] = kw
@@ -274,7 +402,66 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
             out["is_premium"] = 0
             out["notes"].append("识别「平价」表述→普通档")
 
+    # 系列已暗示精选时补齐
+    if series_hit and out["is_premium"] is None:
+        prem = SERIES_LEXICON[series_hit].get("is_premium")
+        if prem is not None:
+            out["is_premium"] = int(prem)
+
     return out
+
+
+def concern_tips_for(keys: list[str] | None) -> list[str]:
+    tips: list[str] = []
+    for k in keys or []:
+        tip = CONCERN_TIPS.get(str(k))
+        if tip:
+            tips.append(f"{CONCERN_OPTIONS.get(str(k), k)}：{tip}")
+    return tips
+
+
+def coverage_status(attrs: dict[str, Any] | None, attr_ev: dict[str, Any] | None) -> dict[str, Any]:
+    """评估输入覆盖：能否落到可计算切片。"""
+    attrs = attrs or {}
+    attr_ev = attr_ev or {}
+    has_fabric = bool(attrs.get("fabric"))
+    has_fit = bool(attrs.get("fit_type"))
+    has_prem = attrs.get("is_premium") is not None and str(attrs.get("is_premium")) != ""
+    has_length = bool(attrs.get("length_hint"))
+    has_mappable = has_fabric or has_fit or has_prem
+    usable = [s for s in (attr_ev.get("slices") or []) if s.get("usable")]
+    combo_ok = bool((attr_ev.get("combo") or {}).get("usable"))
+    only_length = has_length and not has_mappable
+    if usable or combo_ok:
+        level = "partial" if only_length or not (has_fabric and has_fit) else "full"
+        if has_fabric and has_fit and has_prem:
+            level = "full"
+        warn = ""
+    elif only_length:
+        level = "length_only"
+        warn = (
+            "目前主要识别到长短；表无衣长退货率。"
+            "下列数字是本品类整体——请补选材质 / 版型 / 品牌档次。"
+        )
+    elif attrs.get("raw_query") and not has_mappable:
+        level = "category_only"
+        warn = (
+            "备注里的品牌/货号未能落到可统计字段。"
+            "请在上方补选材质、版型或品牌档次；否则建议只代表本品类整体。"
+        )
+    elif not has_mappable:
+        level = "category_only"
+        warn = "尚未选择材质/版型/档次——建议将偏本品类整体。请先勾选属性再生成。"
+    else:
+        level = "category_only"
+        warn = "已选属性但切片样本不足，以下回退本品类整体。"
+    return {
+        "level": level,
+        "warn": warn,
+        "has_mappable": has_mappable,
+        "only_length": only_length,
+        "usable_slice_count": len(usable) + (1 if combo_ok else 0),
+    }
 
 
 def merge_product_attrs(
@@ -385,12 +572,83 @@ def _slice_stats(
     }
 
 
+def _slice_from_offline(
+    category: str,
+    dim: str,
+    value: str,
+    *,
+    label: str,
+    baseline_rate: float | None,
+) -> dict[str, Any] | None:
+    """优先读预聚合 attribute_return_slices.csv。"""
+    tab = _load_attribute_slices_table()
+    if tab.empty:
+        return None
+    hit = tab[
+        (tab["category"].astype(str) == str(category))
+        & (tab["dim"].astype(str) == str(dim))
+        & (tab["value"].astype(str) == str(value))
+    ]
+    if hit.empty:
+        return None
+    r = hit.iloc[0]
+    n = int(r["n_orders"])
+    rate = float(r["return_rate"]) if pd.notna(r["return_rate"]) else None
+    top = str(r.get("top_return_reasons") or "")
+    n_ret = int(r["n_returned"]) if pd.notna(r.get("n_returned")) else 0
+    if n < MIN_SLICE_N:
+        return {
+            "dim": dim,
+            "value": value,
+            "label": label,
+            "n_orders": n,
+            "n_returned": n_ret,
+            "return_rate": rate,
+            "top_return_reasons": top,
+            "vs_category_plain": (
+                f"{label}样本仅 {n} 单，低于展示门槛 {MIN_SLICE_N}，改用本品类整体。"
+            ),
+            "usable": False,
+            "source": "attribute_return_slices.csv",
+        }
+    if baseline_rate is None or rate is None or pd.isna(baseline_rate):
+        vs = f"{label}退货率 {_pct(rate)}（本品类内切片）"
+    else:
+        diff_pp = (float(rate) - float(baseline_rate)) * 100.0
+        if abs(diff_pp) < 1.0:
+            vs = f"{label}退货率 {_pct(rate)}，与本品类整体 {_pct(baseline_rate)} 接近"
+        elif float(rate) > float(baseline_rate):
+            vs = (
+                f"{label}退货率 {_pct(rate)}，比本品类整体 {_pct(baseline_rate)} "
+                f"高约 {diff_pp:.1f} 个百分点"
+            )
+        else:
+            vs = (
+                f"{label}退货率 {_pct(rate)}，比本品类整体 {_pct(baseline_rate)} "
+                f"低约 {abs(diff_pp):.1f} 个百分点"
+            )
+    return {
+        "dim": dim,
+        "value": value,
+        "label": label,
+        "n_orders": n,
+        "n_returned": n_ret,
+        "return_rate": rate,
+        "top_return_reasons": top,
+        "vs_category_plain": vs,
+        "usable": True,
+        "source": "attribute_return_slices.csv",
+    }
+
+
 def build_attribute_evidence(
     category: str | None,
     attrs: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """按面料/版型/精选档在品类内切片；长短仅提示。"""
+    """按面料/版型/精选档在品类内切片；长短仅提示。优先离线切片表。"""
     attrs = attrs or {}
+    scenario_tips = list(attrs.get("scenario_tips") or [])
+    concern_tips = concern_tips_for(attrs.get("concerns"))
     empty: dict[str, Any] = {
         "available": False,
         "slices": [],
@@ -398,83 +656,125 @@ def build_attribute_evidence(
         "length_hint": attrs.get("length_hint"),
         "length_tip": LENGTH_BUYER_TIPS.get(str(attrs.get("length_hint") or ""), ""),
         "brand_mention": attrs.get("brand_mention"),
+        "series_mention": attrs.get("series_mention"),
+        "scenario_tips": scenario_tips,
+        "concern_tips": concern_tips,
         "notes": list(attrs.get("notes") or []),
         "boundary_note": (
-            "细分来自 fashion_returns_master 的 fabric / fit_type / is_premium；"
-            "无品牌名、无衣长字段。提到具体品牌时按精选档代理，不是该品牌专属退货率。"
+            "细分来自 fashion_returns_master 的 fabric / fit_type / is_premium"
+            "（可经 attribute_return_slices 预聚合）；"
+            "无品牌名、无衣长字段。提到具体品牌/系列时按档次或版型代理，"
+            "不是该品牌专属退货率。"
         ),
     }
     if not category:
+        empty["coverage"] = coverage_status(attrs, empty)
         return empty
     df = _load_fashion_attr_frame()
-    if df.empty:
-        empty["notes"] = empty["notes"] + ["缺 fashion_returns_master.csv，无法细分"]
+    if df.empty and _load_attribute_slices_table().empty:
+        empty["notes"] = empty["notes"] + ["缺 fashion CSV / 切片表，无法细分"]
+        empty["coverage"] = coverage_status(attrs, empty)
         return empty
 
-    cat_df = df[df["category"].astype(str) == str(category)]
-    if cat_df.empty:
-        return empty
-    cat_rate = float(cat_df["returned"].mean())
+    cat_df = (
+        df[df["category"].astype(str) == str(category)]
+        if not df.empty
+        else pd.DataFrame()
+    )
+    if not cat_df.empty:
+        cat_rate = float(cat_df["returned"].mean())
+    else:
+        # 仅离线表：本品类平均用单维切片推不稳，回退 category_level_summary
+        cat_row = _load_category_row(str(category))
+        cat_rate = float(cat_row["return_rate"]) if cat_row else None
+
     slices: list[dict[str, Any]] = []
+
+    def _resolve_slice(dim: str, value: str, label: str) -> dict[str, Any] | None:
+        off = _slice_from_offline(
+            str(category), dim, value, label=label, baseline_rate=cat_rate
+        )
+        if off is not None:
+            return off
+        if cat_df.empty:
+            return None
+        if dim == "fabric":
+            sub = cat_df[cat_df["fabric"].astype(str) == str(value)]
+        elif dim == "fit_type":
+            sub = cat_df[cat_df["fit_type"].astype(str) == str(value)]
+        elif dim == "is_premium":
+            sub = cat_df[cat_df["is_premium"].astype(int) == int(value)]
+        else:
+            return None
+        st = _slice_stats(
+            sub, label=label, dim=dim, value=str(value), baseline_rate=cat_rate
+        )
+        if st:
+            st["source"] = "fashion_returns_master.csv(runtime)"
+        return st
 
     fabric = attrs.get("fabric")
     if fabric:
-        sub = cat_df[cat_df["fabric"].astype(str) == str(fabric)]
-        label = f"{FABRIC_CN.get(str(fabric), fabric)}面料"
-        st = _slice_stats(
-            sub, label=label, dim="fabric", value=str(fabric), baseline_rate=cat_rate
-        )
+        st = _resolve_slice("fabric", str(fabric), f"{FABRIC_CN.get(str(fabric), fabric)}面料")
         if st:
             slices.append(st)
 
     fit = attrs.get("fit_type")
     if fit:
-        sub = cat_df[cat_df["fit_type"].astype(str) == str(fit)]
-        label = FIT_CN.get(str(fit), str(fit))
-        st = _slice_stats(
-            sub, label=label, dim="fit_type", value=str(fit), baseline_rate=cat_rate
-        )
+        st = _resolve_slice("fit_type", str(fit), FIT_CN.get(str(fit), str(fit)))
         if st:
             slices.append(st)
 
     prem = attrs.get("is_premium")
     if prem is not None and str(prem) != "":
         prem_i = int(prem)
-        sub = cat_df[cat_df["is_premium"].astype(int) == prem_i]
         label = "精选/高价档" if prem_i == 1 else "普通价位档"
         if attrs.get("brand_mention"):
             label = f"{label}（品牌词「{attrs['brand_mention']}」代理）"
-        st = _slice_stats(
-            sub,
-            label=label,
-            dim="is_premium",
-            value=str(prem_i),
-            baseline_rate=cat_rate,
-        )
+        st = _resolve_slice("is_premium", str(prem_i), label)
         if st:
             slices.append(st)
 
     combo = None
-    mask = pd.Series(True, index=cat_df.index)
     combo_bits: list[str] = []
+    combo_val_parts: list[str] = []
     if fabric:
-        mask &= cat_df["fabric"].astype(str) == str(fabric)
         combo_bits.append(FABRIC_CN.get(str(fabric), str(fabric)))
+        combo_val_parts.append(f"fabric={fabric}")
     if fit:
-        mask &= cat_df["fit_type"].astype(str) == str(fit)
         combo_bits.append(FIT_CN.get(str(fit), str(fit)))
+        combo_val_parts.append(f"fit_type={fit}")
     if prem is not None and str(prem) != "":
-        mask &= cat_df["is_premium"].astype(int) == int(prem)
         combo_bits.append("精选档" if int(prem) == 1 else "普通档")
+        combo_val_parts.append(f"is_premium={int(prem)}")
     if len(combo_bits) >= 2:
-        sub = cat_df[mask]
-        combo = _slice_stats(
-            sub,
+        combo_value = "|".join(combo_val_parts)
+        off = _slice_from_offline(
+            str(category),
+            "combo",
+            combo_value,
             label="+".join(combo_bits),
-            dim="combo",
-            value="+".join(combo_bits),
             baseline_rate=cat_rate,
         )
+        if off is not None:
+            combo = off
+        elif not cat_df.empty:
+            mask = pd.Series(True, index=cat_df.index)
+            if fabric:
+                mask &= cat_df["fabric"].astype(str) == str(fabric)
+            if fit:
+                mask &= cat_df["fit_type"].astype(str) == str(fit)
+            if prem is not None and str(prem) != "":
+                mask &= cat_df["is_premium"].astype(int) == int(prem)
+            combo = _slice_stats(
+                cat_df[mask],
+                label="+".join(combo_bits),
+                dim="combo",
+                value=combo_value,
+                baseline_rate=cat_rate,
+            )
+            if combo:
+                combo["source"] = "fashion_returns_master.csv(runtime)"
 
     usable = [s for s in slices if s.get("usable")]
     empty.update(
@@ -488,10 +788,76 @@ def build_attribute_evidence(
                 str(attrs.get("length_hint") or ""), ""
             ),
             "brand_mention": attrs.get("brand_mention"),
+            "series_mention": attrs.get("series_mention"),
+            "scenario_tips": scenario_tips,
+            "concern_tips": concern_tips,
             "notes": list(attrs.get("notes") or []),
         }
     )
+    empty["coverage"] = coverage_status(attrs, empty)
     return empty
+
+
+def build_layered_readout(evidence: dict[str, Any] | None) -> dict[str, Any]:
+    """三层读数：大类基线 / 可用切片 / 无字段声明+场景清单。"""
+    evidence = evidence or {}
+    cat = evidence.get("category_evidence") or {}
+    attr_ev = evidence.get("attribute_evidence") or {}
+    cov = attr_ev.get("coverage") or coverage_status(
+        evidence.get("product_attrs"), attr_ev
+    )
+    layer1 = {
+        "title": "① 本品类基线",
+        "plain": cat.get("vs_overall_plain") or "",
+        "return_rate": cat.get("return_rate"),
+        "gap_share": cat.get("gap_share_among_returns"),
+        "top_return_reasons": cat.get("top_return_reasons") or "",
+        "category_cn": cat.get("category_cn") or "该品类",
+    }
+    usable = [s for s in (attr_ev.get("slices") or []) if s.get("usable")]
+    combo = attr_ev.get("combo") if (attr_ev.get("combo") or {}).get("usable") else None
+    layer2_items = []
+    if combo:
+        layer2_items.append(combo)
+    layer2_items.extend(usable)
+    layer2 = {
+        "title": "② 你勾选的属性切片",
+        "items": layer2_items,
+        "empty_note": (
+            "暂无可用属性切片（未选或样本不足）——数字请看①本品类基线。"
+        ),
+    }
+    layer3_bits: list[str] = []
+    if attr_ev.get("brand_mention"):
+        layer3_bits.append(
+            f"品牌词「{attr_ev['brand_mention']}」：主表无品牌字段，"
+            "仅按精选/价位档代理，不是该品牌专属退货率。"
+        )
+    if attr_ev.get("series_mention"):
+        meta = SERIES_LEXICON.get(str(attr_ev["series_mention"]), {})
+        layer3_bits.append(
+            f"系列场景「{meta.get('label', attr_ev['series_mention'])}」："
+            "无系列专属统计，以下为场景核对清单。"
+        )
+    if attr_ev.get("length_tip"):
+        layer3_bits.append(
+            f"长短（无退货率字段）：{attr_ev['length_tip']}"
+        )
+    for tip in attr_ev.get("scenario_tips") or []:
+        layer3_bits.append(f"场景清单：{tip}")
+    for tip in attr_ev.get("concern_tips") or []:
+        layer3_bits.append(f"你担心的点：{tip}")
+    layer3 = {
+        "title": "③ 表外声明 + 场景避雷清单",
+        "items": layer3_bits,
+        "empty_note": "无额外品牌/系列/长短声明。",
+    }
+    return {
+        "coverage": cov,
+        "layer1": layer1,
+        "layer2": layer2,
+        "layer3": layer3,
+    }
 
 
 def _pct(x: float | None, digits: int = 1) -> str:
@@ -874,15 +1240,22 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
 
     attr_ev = evidence.get("attribute_evidence") or {}
     attrs = evidence.get("product_attrs") or {}
+    cov = attr_ev.get("coverage") or {}
     lines.extend(
         [
             "",
-            "【商品细分证据｜用户写得越具体，越要锚定这里，禁止只复述大类】",
+            "【输出必须分三层｜禁止把大类数字说成该品牌/该货号专属】",
+            "① 本品类基线（可引用退货率/落差/Top）；"
+            "② 可用属性切片（有则必须引用）；"
+            "③ 表外声明：品牌/系列/长短无专属退货率，只给核对清单。",
+            "",
+            "【商品细分证据｜禁止只复述大类】",
             f"- 边界：{attr_ev.get('boundary_note') or '—'}",
+            f"- 覆盖状态：{cov.get('level') or '—'}；告警：{cov.get('warn') or '无'}",
         ]
     )
     if attrs.get("raw_query"):
-        lines.append(f"- 用户商品描述：{attrs.get('raw_query')}")
+        lines.append(f"- 用户备注：{attrs.get('raw_query')}")
     for note in attr_ev.get("notes") or []:
         lines.append(f"- 识别：{note}")
     usable_slices = [s for s in (attr_ev.get("slices") or []) if s.get("usable")]
@@ -920,18 +1293,20 @@ def format_structured_prompt(evidence: dict[str, Any]) -> str:
             f"{LENGTH_CN.get(str(attr_ev['length_hint']), attr_ev['length_hint'])}；"
             f"核对提示：{attr_ev.get('length_tip') or '对照衣长厘米与同身高晒图'}"
         )
-    if not usable_slices and not (combo and combo.get("usable")) and not attr_ev.get(
-        "length_hint"
-    ):
+    for tip in attr_ev.get("scenario_tips") or []:
+        lines.append(f"- 系列/场景清单：{tip}")
+    for tip in attr_ev.get("concern_tips") or []:
+        lines.append(f"- 用户担心：{tip}")
+    if not usable_slices and not (combo and combo.get("usable")):
         lines.append(
-            "- （未识别到面料/版型/档次）请提示用户可补充材质、版型或长短；"
-            "当前只能给本品类整体建议。"
+            "- （无可用切片）事后归因必须明确写「以下为品类整体，非该品牌/货号专属」；"
+            "避雷要点改用场景清单与尺码/衣长核对，勿编造品牌退货率。"
         )
     else:
         lines.append(
-            "- 写作要求：事后归因至少引用 1 条可用细分退货率或 Top 原因；"
-            "若仅有品牌词，须写明「按精选/普通档代理，非该品牌专属」；"
-            "有长短陈述时，避雷要点须含对应衣长/裙长核对。"
+            "- 写作要求：事后归因先写大类一句，再写至少 1 条可用细分；"
+            "若有品牌词，须写明「按精选/普通档代理，非该品牌专属」；"
+            "有长短/场景清单时，suggestion 至少 1 条落地对应核对。"
         )
 
     lines.extend(["", "【行为侧宏观风险背景｜仅作事前一句背景，勿主导三条建议】"])
@@ -1177,14 +1552,24 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
             f"评价里优先搜：{slice_top}。"
         )
     else:
-        tips.append(f"买{cn}时：{buyer_hint}")
-    if attr_ev.get("length_tip"):
+        tips.append(
+            f"买{cn}时：{buyer_hint}"
+            + "（当前无可用属性切片时，这是品类整体建议，不是单品/品牌专属。）"
+        )
+    for tip in (attr_ev.get("scenario_tips") or [])[:1]:
+        tips.append(f"场景清单：{tip}")
+    if attr_ev.get("length_tip") and len(tips) < 3:
         tips.append(f"长短核对：{attr_ev['length_tip']}")
-    tips.append(
-        f"先看位置：全库平均退货约 {overall}。"
-        + (f" {vs}" if vs else f" 本类约 {rr}。")
-        + " 偏高就多花一分钟核对，别只看主图。"
-    )
+    for tip in (attr_ev.get("concern_tips") or []):
+        if len(tips) >= 3:
+            break
+        tips.append(tip)
+    if len(tips) < 3:
+        tips.append(
+            f"先看位置：全库平均退货约 {overall}。"
+            + (f" {vs}" if vs else f" 本类约 {rr}。")
+            + " 偏高就多花一分钟核对，别只看主图。"
+        )
     if len(tips) < 3:
         tips.append(
             f"打开评价搜索与 Top 原因相关的词（当前：{slice_top}），"
@@ -1198,13 +1583,15 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
             f"提到「{attr_ev['brand_mention']}」时，数据无品牌专属退货率，"
             "以下按精选/价位档代理对照。"
         )
+    cov_warn = (attr_ev.get("coverage") or {}).get("warn") or ""
     pre = (
         f"【回退·事前】买{cn}前先默认「合身信息可能不够」。{brand_note}"
+        f"{cov_warn}"
         f"全站加购未买完并不少见（弃单约 {abandon}，间隔约 {hours}），"
         f"但那是平台背景——真正要防的是本类/细分常见的 {slice_top}。"
         if cat and beh.get("available")
         else (
-            f"【回退·事前】买{cn}前重点防 {slice_top}。{brand_note}"
+            f"【回退·事前】买{cn}前重点防 {slice_top}。{brand_note}{cov_warn}"
             "下单前把尺码/面料/实拍核对完再付款。"
             if cat
             else FAILURE_FALLBACK_TEMPLATE["pre_purchase_risk"]
@@ -1213,15 +1600,18 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
     if focal and cat:
         base_vs = (vs or (cn + " 退货率约 " + rr)).rstrip("。.;；")
         post = (
-            f"【回退·事后】大类：{base_vs}。"
-            f"按你的商品细分：{slice_vs}；该切片常见原因：{slice_top}。"
+            f"【回退·事后】①大类：{base_vs}。"
+            f"②属性切片：{slice_vs}；该切片常见原因：{slice_top}。"
             f"退货里约 {gap} 仍是到手和预期不一样。"
         )
     elif cat:
         post = (
-            f"【回退·事后】{vs or (cn + ' 退货率约 ' + rr)}；"
-            f"退货里约 {gap} 是到手和买之前想的不一样（期望落差），最常见：{top}。"
+            f"【回退·事后】①本品类整体（非品牌专属）："
+            f"{vs or (cn + ' 退货率约 ' + rr)}；"
+            f"退货里约 {gap} 是到手和买之前想的不一样，最常见：{top}。"
         )
+        if attr_ev.get("brand_mention") or attr_ev.get("series_mention"):
+            post += "③品牌/系列无专属统计，请改看场景核对清单。"
     else:
         post = FAILURE_FALLBACK_TEMPLATE["post_purchase_disconfirmation"]
     return {
