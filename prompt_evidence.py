@@ -165,9 +165,12 @@ MASS_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Forever 21", ("forever 21", "forever21")),
     ("全棉时代", ("全棉时代", "purcotton")),
 )
-# 表内 is_premium 与 price_usd 高度相关：精选档均价约 $143，普通档约 $55；≥$100 约 96% 为精选
+# 表内价为美元；界面用人民币。换算后阈值与 is_premium 对齐：≥$100 约 96% 为精选
+USD_CNY_RATE = 7.2
 PRICE_PREMIUM_USD = 100.0
 PRICE_MASS_USD = 80.0
+PRICE_PREMIUM_CNY = PRICE_PREMIUM_USD * USD_CNY_RATE  # 720
+PRICE_MASS_CNY = PRICE_MASS_USD * USD_CNY_RATE  # 576
 # 系列/货号场景 → 属性代理（非该系列专属退货率）
 SERIES_LEXICON: dict[str, dict[str, Any]] = {
     "define": {
@@ -292,42 +295,59 @@ def _match_brand_alias(
     return None
 
 
-def premium_from_price(price_usd: float | None) -> dict[str, Any]:
+def premium_from_price(
+    price: float | None, *, currency: str = "CNY"
+) -> dict[str, Any]:
     """
     用标价代理档次（与表内 is_premium 校准）。
-    ≥$100 → 精选；<$80 → 普通；中间带不自动定档。
+    默认按人民币输入；内部换算到美元阈值（≥$100 精选；<$80 普通）。
     """
-    if price_usd is None:
-        return {"is_premium": None, "note": "", "band": None}
+    if price is None:
+        return {"is_premium": None, "note": "", "band": None, "price_cny": None}
     try:
-        p = float(price_usd)
+        p_in = float(price)
     except (TypeError, ValueError):
-        return {"is_premium": None, "note": "", "band": None}
-    if p <= 0 or pd.isna(p):
-        return {"is_premium": None, "note": "", "band": None}
-    if p >= PRICE_PREMIUM_USD:
+        return {"is_premium": None, "note": "", "band": None, "price_cny": None}
+    if p_in <= 0 or pd.isna(p_in):
+        return {"is_premium": None, "note": "", "band": None, "price_cny": None}
+
+    cur = (currency or "CNY").upper()
+    if cur == "USD":
+        p_usd = p_in
+        p_cny = p_in * USD_CNY_RATE
+    else:
+        p_cny = p_in
+        p_usd = p_in / USD_CNY_RATE
+
+    if p_usd >= PRICE_PREMIUM_USD:
         return {
             "is_premium": 1,
             "band": "high",
+            "price_cny": p_cny,
+            "price_usd": p_usd,
             "note": (
-                f"标价约 ${p:.0f} ≥${PRICE_PREMIUM_USD:.0f} → 按精选档代理"
-                "（与表内 is_premium 高度一致，非品牌专属）"
+                f"标价约 ¥{p_cny:.0f} ≥¥{PRICE_PREMIUM_CNY:.0f} → 按精选档代理"
+                "（按表内美元价换算校准，非品牌专属）"
             ),
         }
-    if p < PRICE_MASS_USD:
+    if p_usd < PRICE_MASS_USD:
         return {
             "is_premium": 0,
             "band": "low",
+            "price_cny": p_cny,
+            "price_usd": p_usd,
             "note": (
-                f"标价约 ${p:.0f} <${PRICE_MASS_USD:.0f} → 按普通档代理"
-                "（与表内 is_premium 高度一致，非品牌专属）"
+                f"标价约 ¥{p_cny:.0f} <¥{PRICE_MASS_CNY:.0f} → 按普通档代理"
+                "（按表内美元价换算校准，非品牌专属）"
             ),
         }
     return {
         "is_premium": None,
         "band": "mid",
+        "price_cny": p_cny,
+        "price_usd": p_usd,
         "note": (
-            f"标价约 ${p:.0f} 落在 ${PRICE_MASS_USD:.0f}–${PRICE_PREMIUM_USD:.0f} "
+            f"标价约 ¥{p_cny:.0f} 落在 ¥{PRICE_MASS_CNY:.0f}–¥{PRICE_PREMIUM_CNY:.0f} "
             "中间带，请手动选档或结合品牌/材质。"
         ),
     }

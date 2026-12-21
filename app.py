@@ -62,8 +62,8 @@ FABRIC_CN = _prompt_evidence.FABRIC_CN
 FIT_CN = _prompt_evidence.FIT_CN
 LENGTH_CN = _prompt_evidence.LENGTH_CN
 CONCERN_OPTIONS = _prompt_evidence.CONCERN_OPTIONS
-PRICE_PREMIUM_USD = _prompt_evidence.PRICE_PREMIUM_USD
-PRICE_MASS_USD = _prompt_evidence.PRICE_MASS_USD
+PRICE_PREMIUM_CNY = _prompt_evidence.PRICE_PREMIUM_CNY
+PRICE_MASS_CNY = _prompt_evidence.PRICE_MASS_CNY
 
 _rees46 = _load_local("rees46_funnel")
 rees46_funnel_csv_available = _rees46.funnel_csv_available
@@ -528,8 +528,8 @@ with tab_avoidance:
             format_func=_prem_label,
             key="ai_premium",
             help=(
-                "无品牌字段时可用品牌代理；也可下方填标价："
-                f"约 ≥${PRICE_PREMIUM_USD:.0f} 精选、<${PRICE_MASS_USD:.0f} 普通。"
+                "无品牌字段时可用品牌代理；也可下方填人民币标价："
+                f"约 ≥¥{PRICE_PREMIUM_CNY:.0f} 精选、<¥{PRICE_MASS_CNY:.0f} 普通。"
             ),
         )
     with c_len:
@@ -541,18 +541,22 @@ with tab_avoidance:
             help="表里没有衣长字段；长短只进入避雷核对提示。",
         )
 
-    price_usd = st.number_input(
-        "商品标价（美元，可选 · 按价格分档）",
+    price_cny = st.number_input(
+        "商品标价（人民币，可选 · 按价格分档）",
         min_value=0.0,
-        max_value=2000.0,
-        step=5.0,
-        key="ai_price_usd",
+        max_value=20000.0,
+        step=10.0,
+        key="ai_price_cny",
         help=(
-            f"表内精选档与标价相关约 0.79；≥${PRICE_PREMIUM_USD:.0f} 约 96% 为精选档。"
-            "未选手动档次时，用标价自动代理；中间带需手选。"
+            f"按人民币填写。约 ≥¥{PRICE_PREMIUM_CNY:.0f} 对应精选档，"
+            f"<¥{PRICE_MASS_CNY:.0f} 对应普通档（由表内美元价换算）。"
+            "未选手动档次时自动代理；中间带需手选。"
         ),
     )
-    _price_info = premium_from_price(float(price_usd) if price_usd and price_usd > 0 else None)
+    _price_info = premium_from_price(
+        float(price_cny) if price_cny and price_cny > 0 else None,
+        currency="CNY",
+    )
     # 档次优先级：手动选择 > 品牌/备注解析 > 标价代理
     _is_prem: int | None
     if prem_sel != "":
@@ -594,7 +598,12 @@ with tab_avoidance:
         "inferred_category": _inferred_cat,
         "scenario_tips": list(_parsed.get("scenario_tips") or []),
         "concerns": list(concern_keys or []),
-        "price_usd": float(price_usd) if price_usd and price_usd > 0 else None,
+        "price_cny": float(price_cny) if price_cny and price_cny > 0 else None,
+        "price_usd": (
+            float(_price_info["price_usd"])
+            if _price_info.get("price_usd") is not None
+            else None
+        ),
         "raw_query": _pq,
         "notes": _notes,
     }
