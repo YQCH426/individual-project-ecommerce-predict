@@ -404,15 +404,34 @@ with tab_avoidance:
 
     st.divider()
 
-    # ---------- AI：把结论扩成可执行避雷建议 ----------
-    st.subheader("还要更细的避雷建议？")
-    st.caption(
-        "上面已是立刻可读的结论。点下面按钮，可再生成三条「付款前马上能做」的动作；"
-        "换品类应能看出差异（鞋看鞋楦，裙看裙长），不是万能套话。"
+    # ---------- AI：用户提出要买的商品 → 其他人为什么退货 + 避雷要点 ----------
+    st.subheader("AI 生成避雷建议")
+    st.markdown(
+        f"当前品类：**{category_cn}**。你可再写具体想买的商品；"
+        "系统会给出：**其他人为什么退货**、**避雷要点**。"
+    )
+    product_query = st.text_input(
+        "我想买的商品（可写具体一点）",
+        value=category_cn if category else "",
+        key="ai_product_query",
+        placeholder="例如：夏季碎花连衣裙 / 厚底运动鞋",
+        help="会结合上方所选品类的退货证据生成建议；写得越具体，避雷要点越贴近。",
     )
 
     evidence_df = evidence_to_display_rows(evidence)
     prompt = format_structured_prompt(evidence)
+    _pq = (product_query or "").strip()
+    if _pq:
+        prompt = (
+            f"【用户提出要购买的商品】{_pq}\n"
+            f"品类锚定：{category_cn}（`{category}`）。\n"
+            "请针对这件商品给出建议，输出时用买家能懂的话回答两块："
+            "（1）其他人为什么退货；（2）避雷要点（可执行核对动作）。\n"
+            "仍必须遵守下方 JSON 字段名；"
+            "把「其他人为什么退货」写进 post_purchase_disconfirmation，"
+            "把「避雷要点」写进 suggestion（3条）与 pre_purchase_risk。\n\n"
+            + prompt
+        )
 
     with st.expander("数字对照（退货率和原因，不用等 AI）", expanded=False):
         if cat_ev:
@@ -449,6 +468,8 @@ with tab_avoidance:
     def _render_advice_result(result: dict, title: str) -> None:
         data = result.get("data") or {}
         st.markdown(f"**{title}**")
+        if _pq:
+            st.caption(f"针对你提出的商品：{_pq}")
         mode = result.get("fallback_mode", "none")
         if defense_mode:
             if result.get("ok"):
@@ -458,17 +479,17 @@ with tab_avoidance:
             else:
                 st.error("格式校验失败，已启用失败回退模板（证据驱动）。")
 
-        c1, c2 = st.columns(2)
-        with c1:
-            st.markdown("**下单前风险**")
-            st.info(data.get("pre_purchase_risk") or "（空）")
-        with c2:
-            st.markdown("**到手后：和买之前差在哪**")
-            st.caption("研究里叫「期望落差」：不是货坏了这么简单，是到手结果和下单前的预期对不上。")
-            st.warning(data.get("post_purchase_disconfirmation") or "（空）")
-        st.markdown("**可执行建议**")
-        for i, tip in enumerate(data.get("suggestion") or [], start=1):
-            st.write(f"{i}. {tip}")
+        st.markdown("**其他人为什么退货**")
+        st.warning(data.get("post_purchase_disconfirmation") or "（空）")
+        if data.get("pre_purchase_risk"):
+            st.info("下单前还要注意：" + str(data.get("pre_purchase_risk")))
+        st.markdown("**避雷要点**")
+        tips = data.get("suggestion") or []
+        if tips:
+            for i, tip in enumerate(tips, start=1):
+                st.write(f"{i}. {tip}")
+        else:
+            st.write("（暂无）")
         if defense_mode:
             st.markdown("**所用证据** `evidence_used`")
             st.write(", ".join(data.get("evidence_used") or []) or "—")
@@ -486,8 +507,8 @@ with tab_avoidance:
                     st.caption("模型原始输出预览：")
                     st.code(result.get("raw_preview") or "", language="text")
 
-    if st.button("生成避雷建议", type="primary"):
-        with st.spinner("正在生成建议…"):
+    if st.button("生成建议：其他人为什么退货 · 避雷要点", type="primary"):
+        with st.spinner("正在根据你提出的商品生成建议…"):
             try:
                 api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
             except Exception:
@@ -538,7 +559,11 @@ with tab_avoidance:
                             raise
 
                     result = resolve_advice_payload(raw, evidence)
-                    title = "AI 避雷建议" if result.get("ok") else "AI 避雷建议（已校验/回退）"
+                    title = (
+                        "AI 建议"
+                        if result.get("ok")
+                        else "AI 建议（已校验/回退）"
+                    )
                     _render_advice_result(result, title)
                 except Exception as e:
                     st.error(f"调用 AI 接口失败：{e}")
@@ -547,8 +572,6 @@ with tab_avoidance:
                         result.get("problems") or []
                     )
                     _render_advice_result(result, "避雷建议（接口失败 · 回退模板）")
-
-    st.caption("想看平台浏览→加购→下单漏斗，请打开 **② 购买转化**（与本页品类无关）。")
 
 # ===========================================================================
 # 标签页二：购买转化（分析成果保留；文案访客化）
