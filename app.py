@@ -52,6 +52,7 @@ describe_vs_overall = _prompt_evidence.describe_vs_overall
 evidence_to_display_rows = _prompt_evidence.evidence_to_display_rows
 format_structured_prompt = _prompt_evidence.format_structured_prompt
 resolve_advice_payload = _prompt_evidence.resolve_advice_payload
+CATEGORY_BUYER_HINTS = _prompt_evidence.CATEGORY_BUYER_HINTS
 
 _rees46 = _load_local("rees46_funnel")
 rees46_funnel_csv_available = _rees46.funnel_csv_available
@@ -209,10 +210,10 @@ st.markdown(
 </style>
 <div class="home-wrap">
   <div class="brand">电商消费避雷透视镜</div>
-  <p class="tagline">付款前，先看清这类商品别人为什么退</p>
+  <p class="tagline">你说想买什么，系统告诉你：别人为什么退、避雷要点是什么</p>
   <p class="sub">
-    网购里两件事：下单前会犹豫，到手后又常和详情页想的不一样。
-    退货原因用服装订单算细账（字段最清楚）；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
+    在①里选出要买的品类，立刻看到结论：最常见退货原因、相对全库高不高、下单前该核对什么。
+    退货细账用服装订单；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
   </p>
 </div>
 """,
@@ -231,11 +232,12 @@ st.caption(
 c_guide, c_mode = st.columns([4, 1.2])
 with c_guide:
     st.markdown(
-        f"**怎么逛（三件分开的事）**  "
-        f"① 到手后为什么退 → "
+        f"**怎么逛**  "
+        f"① 先说想买什么，拿退货结论和避雷要点 → "
         f"② 全站加购后约 {_hero_abandon} 没买完 → "
+        f"③ 估这笔单会不会退 → "
         f"④ 男装/美妆/数码对照 → "
-        f"⑤ 换一个叫得出名字的品类看购买过程"
+        f"⑤ 换品类看购买过程"
     )
 with c_mode:
     defense_mode = st.toggle(
@@ -247,7 +249,7 @@ with c_mode:
 
 with st.expander("三套数据各答什么（完整说明）", expanded=False):
     st.markdown(
-        "- **① 退货**：服装订单上的原因与词云。主题是网购，不是「只卖衣服」。\n"
+        "- **① 结论**：你选想买的品类 → 系统给出别人为什么退、避雷要点。主题是网购，不是「只卖衣服」。\n"
         "- **② 犹豫**：天池全站行为，没有商品名，不能说成某个细类的弃购率。\n"
         "- **⑤ 换品类**：另一套公开数据；服装细类加购多为 0，不能解释①的退货。\n"
         "- **④ 附录**：男装 / 美妆 / 数码是行业对照，**没有**混进预测模型。"
@@ -289,18 +291,18 @@ tab_avoidance, tab_behavior, tab_model, tab_theory, tab_rees46 = st.tabs(
 )
 
 # ===========================================================================
-# 标签页一：避雷建议（词云 + AI；漏斗只在②，避免重复）
+# 标签页一：用户提出想买什么 → 系统给退货结论 + 避雷要点
 # ===========================================================================
 with tab_avoidance:
-    st.subheader("先选要看的服装品类")
-    st.caption("只影响本页的词云与 AI 建议；② 购买转化、③ 预测、④ 研究说明不依赖这里。")
+    st.subheader("① 你想买什么？")
+    st.caption("选出品类后，下面立刻给出结论：别人为什么退、你该避什么。")
     if fashion_categories:
         category = st.selectbox(
-            "服装 / 时尚细类",
+            "我想买…",
             fashion_categories,
             format_func=category_label,
             key="avoidance_category",
-            help="换品类后，下方退货原因与避雷建议会更新。",
+            help="换品类后，结论和避雷要点会更新。",
         )
         category_cn = category_label(category)
     else:
@@ -308,13 +310,13 @@ with tab_avoidance:
         category_cn = "（未加载到退货品类）"
         st.warning("未找到 fashion_returns_master.csv，品类筛选暂不可用。")
 
-    st.header(f"当前品类：{category_cn}")
-
-    # ---------- ① 退货原因（访客第一眼） ----------
-    st.subheader("退货原因：大家为什么退")
     evidence = build_structured_evidence(category)
     cat_ev = evidence.get("category_evidence") or {}
     overall_rr = (evidence.get("benchmarks") or {}).get("overall_return_rate")
+    buyer_hint = CATEGORY_BUYER_HINTS.get(
+        str(category or ""),
+        "对照尺码表、同身材晒图与「偏大/偏小」评价。",
+    )
 
     try:
         if not category:
@@ -324,8 +326,39 @@ with tab_avoidance:
         freq_sorted = sorted(
             reason_freq.items(), key=lambda item: item[1], reverse=True
         )
+        top_reason, top_n = (freq_sorted[0] if freq_sorted else ("—", 0))
+        reason_total = sum(v for _, v in freq_sorted) or 1
+        top_share = top_n / reason_total if freq_sorted else 0.0
+        gap_share = float(cat_ev.get("gap_share_among_returns") or 0)
+        vs_plain = cat_ev.get("vs_overall_plain") or describe_vs_overall(
+            float(cat_ev["return_rate"]) if cat_ev.get("return_rate") is not None else None,
+            float(overall_rr) if overall_rr is not None else None,
+            subject=category_cn,
+        )
 
-        # 读数卡：先给「相对全库」参照，避免同学觉得「有数但没概念」
+        # ---------- 系统结论（第一眼） ----------
+        st.markdown(f"### 系统结论：买「{category_cn}」前先看这几句")
+        st.success(
+            f"**别人为什么退**：在 **{category_cn}** 的退货里，最常见是 **「{top_reason}」**"
+            f"（约占 {top_share:.0%}）。"
+            + (
+                f"退货率约 **{float(cat_ev['return_rate']):.1%}**"
+                if cat_ev.get("return_rate") is not None
+                else ""
+            )
+            + (
+                f"（全库平均约 {float(overall_rr):.1%}）。"
+                if overall_rr is not None
+                else "。"
+            )
+            + f" {vs_plain}"
+        )
+        st.warning(
+            f"**避雷要点**：{buyer_hint} "
+            f"退货里约 **{gap_share:.0%}** 是到手和买之前想的不一样"
+            "（尺码偏大或偏小、版型、颜色或质量），不是单纯改主意。"
+        )
+
         if cat_ev.get("return_rate") is not None:
             m1, m2, m3 = st.columns(3)
             m1.metric(
@@ -349,27 +382,8 @@ with tab_avoidance:
                 )
             else:
                 m3.metric("相对全库", "—")
-            st.success(
-                "**这意味着什么**："
-                + (
-                    cat_ev.get("vs_overall_plain")
-                    or describe_vs_overall(
-                        float(cat_ev["return_rate"]),
-                        float(overall_rr) if overall_rr is not None else None,
-                        subject=category_cn,
-                    )
-                )
-            )
 
-        if freq_sorted:
-            top_reason, top_n = freq_sorted[0]
-            reason_total = sum(v for _, v in freq_sorted) or 1
-            top_share = top_n / reason_total
-            st.info(
-                f"**一句话**：在 **{category_cn}** 的退货里，最常见是 **「{top_reason}」**"
-                f"（约占退货原因提及的 {top_share:.0%}，样本退货提及 {reason_total:,} 次）。"
-                f"生活理解：买这类时优先核对尺码表和买家秀，比盯价格更重要。"
-            )
+        st.subheader("退货原因长什么样")
         fig_wc = ra.make_wordcloud_figure(reason_freq)
         st.pyplot(fig_wc)
         plt.close(fig_wc)
@@ -381,6 +395,7 @@ with tab_avoidance:
             if defense_mode:
                 st.caption(
                     f"样本键：`{category}` · 服装/时尚 10 细类；无独立男装/美妆/数码类目。"
+                    f"退货提及合计 {reason_total:,} 次。"
                 )
     except FileNotFoundError:
         st.info("未找到退货数据文件，跳过词云。")
@@ -389,11 +404,11 @@ with tab_avoidance:
 
     st.divider()
 
-    # ---------- ② AI 避雷 ----------
-    st.subheader("AI 避雷建议")
+    # ---------- AI：把结论扩成可执行避雷建议 ----------
+    st.subheader("还要更细的避雷建议？")
     st.caption(
-        "面向买家：结合当前品类的退货率与 Top 原因，给出下单前能立刻做的核对动作。"
-        "换品类后应能看出差异（例如鞋看鞋楦，裙看裙长），不是万能套话。"
+        "上面已是立刻可读的结论。点下面按钮，可再生成三条「付款前马上能做」的动作；"
+        "换品类应能看出差异（鞋看鞋楦，裙看裙长），不是万能套话。"
     )
 
     evidence_df = evidence_to_display_rows(evidence)
