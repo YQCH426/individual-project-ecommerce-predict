@@ -210,9 +210,9 @@ st.markdown(
 </style>
 <div class="home-wrap">
   <div class="brand">电商消费避雷透视镜</div>
-  <p class="tagline">你说想买什么，系统告诉你：别人为什么退、避雷要点是什么</p>
+  <p class="tagline">付款前，先看清这类商品别人为什么退</p>
   <p class="sub">
-    在①里选出要买的品类，立刻看到结论：最常见退货原因、相对全库高不高、下单前该核对什么。
+    在①提出想买的商品，系统立刻给出结论：其他人为什么退货、避雷要点是什么。
     退货细账用服装订单；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
   </p>
 </div>
@@ -336,10 +336,10 @@ with tab_avoidance:
             subject=category_cn,
         )
 
-        # ---------- 系统结论（第一眼） ----------
-        st.markdown(f"### 系统结论：买「{category_cn}」前先看这几句")
+        # ---------- 结论：付款前先看清别人为什么退 ----------
+        st.markdown(f"### 结论：付款前，先看清「{category_cn}」别人为什么退")
         st.success(
-            f"**别人为什么退**：在 **{category_cn}** 的退货里，最常见是 **「{top_reason}」**"
+            f"**其他人为什么退货**：在 **{category_cn}** 的退货里，最常见是 **「{top_reason}」**"
             f"（约占 {top_share:.0%}）。"
             + (
                 f"退货率约 **{float(cat_ev['return_rate']):.1%}**"
