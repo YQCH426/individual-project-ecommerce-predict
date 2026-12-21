@@ -416,42 +416,29 @@ with tab_avoidance:
 
     st.divider()
 
-    # ---------- AI：结构化属性为主 → 其他人为什么退货 + 避雷要点 ----------
+    # ---------- AI：极简主路径（提商品→建议）；细化条件折叠 ----------
     st.subheader("AI 生成避雷建议")
     st.markdown(
-        "按**品类 + 属性**避雷（不是全网品牌百科）。"
-        "AI 品类默认同步上方「我想买」，可单独改；备注若写出别的细类会提示冲突。\n\n"
-        "系统分层给出：**①品类基线 · ②属性切片 · ③表外清单**。"
+        "写出你想买的商品，点生成即可。系统给出：**其他人为什么退货**、**避雷要点**。"
+        f"默认按上方所选品类 **{category_cn}**；需要时再展开细化条件。"
     )
 
-    # AI 区独立品类：页顶品类变化时同步；用户手动改过后仍可被「一键切换」覆盖
+    # 品类默认同页顶；仅冲突或「细化条件」里可改
     if fashion_categories:
         if "ai_advice_category" not in st.session_state:
             st.session_state.ai_advice_category = category
         if st.session_state.get("ai_cat_synced_from") != category:
             st.session_state.ai_cat_synced_from = category
             st.session_state.ai_advice_category = category
-        ai_category = st.selectbox(
-            "本条 AI 建议使用的品类",
-            fashion_categories,
-            format_func=category_label,
-            key="ai_advice_category",
-            help="默认同步上方「我想买」；与词云区可分开，避免改 AI 品类误动整页结论。",
-        )
-    else:
-        ai_category = category
-    ai_category_cn = category_label(ai_category) if ai_category else category_cn
+        if st.session_state.ai_advice_category not in fashion_categories:
+            st.session_state.ai_advice_category = category
 
-    with st.expander(
-        "可选备注（品牌 / 系列 / 细类词，非必填）",
-        expanded=bool((st.session_state.get("ai_product_query") or "").strip()),
-    ):
-        st.text_input(
-            "备注商品名（可解析到细类与属性）",
-            key="ai_product_query",
-            placeholder="例如：羊毛修身针织衫 / 亚麻长款连衣裙",
-            help="可写细类词（如内衣、连衣裙）与材质/版型；品牌名仅作档次代理，不当成品类。",
-        )
+    st.text_input(
+        "我想买的商品",
+        key="ai_product_query",
+        placeholder="例如：羊毛修身针织衫 / 亚麻长款连衣裙",
+        help="可写材质、版型、细类词；能识别的会自动带入细化条件。",
+    )
     _pq = (st.session_state.get("ai_product_query") or "").strip()
     _parsed = parse_product_query(_pq)
     if st.session_state.get("ai_query_synced") != _pq:
@@ -466,7 +453,9 @@ with tab_avoidance:
             st.session_state.ai_length = _parsed["length_hint"]
 
     _inferred_cat = _parsed.get("inferred_category")
-    _cat_conflict = category_note_conflict(ai_category, _inferred_cat)
+    # 冲突提示在确定 ai_category 前先用 session 当前值
+    _ai_cat_preview = st.session_state.get("ai_advice_category") or category
+    _cat_conflict = category_note_conflict(_ai_cat_preview, _inferred_cat)
     if _cat_conflict.get("conflict"):
         st.warning(_cat_conflict["message"])
         _inf = _cat_conflict.get("inferred")
@@ -477,113 +466,108 @@ with tab_avoidance:
             type="primary",
         ):
             st.session_state.ai_advice_category = _inf
-            # 避免立刻被页顶同步刷回：标记已按备注对齐
             st.session_state.ai_cat_synced_from = category
             st.rerun()
-    elif _inferred_cat and _inferred_cat == ai_category:
-        st.caption(
-            f"备注与 AI 品类一致：{ai_category_cn}（`{ai_category}`）。"
-        )
 
-    st.markdown("**勾选可统计属性（主路径）**")
-    c_fab, c_fit, c_prem, c_len = st.columns(4)
     _fab_opts = [""] + sorted(FABRIC_CN.keys())
     _fit_opts = [""] + sorted(FIT_CN.keys())
     _prem_opts = ["", "1", "0"]
     _len_opts = [""] + sorted(LENGTH_CN.keys())
 
     def _fab_label(code: str) -> str:
-        return "请选择材质" if not code else FABRIC_CN.get(code, code)
+        return "不限" if not code else FABRIC_CN.get(code, code)
 
     def _fit_label(code: str) -> str:
-        return "请选择版型" if not code else FIT_CN.get(code, code)
+        return "不限" if not code else FIT_CN.get(code, code)
 
     def _prem_label(code: str) -> str:
         return {
-            "": "请选择档次",
+            "": "不限 / 自动",
             "1": "精选/高价档（大牌代理）",
             "0": "普通价位档",
         }.get(code, code)
 
     def _len_label(code: str) -> str:
-        return "长短不限（无退货率）" if not code else LENGTH_CN.get(code, code)
+        return "不限（无退货率）" if not code else LENGTH_CN.get(code, code)
 
-    with c_fab:
-        fabric_sel = st.selectbox(
-            "材质",
-            _fab_opts,
-            format_func=_fab_label,
-            key="ai_fabric",
-        )
-    with c_fit:
-        fit_sel = st.selectbox(
-            "版型",
-            _fit_opts,
-            format_func=_fit_label,
-            key="ai_fit",
-        )
-    with c_prem:
-        prem_sel = st.selectbox(
-            "品牌档次",
-            _prem_opts,
-            format_func=_prem_label,
-            key="ai_premium",
+    with st.expander("细化条件（可选）", expanded=False):
+        if fashion_categories:
+            st.selectbox(
+                "本条建议品类（默认同上方）",
+                fashion_categories,
+                format_func=category_label,
+                key="ai_advice_category",
+                help="一般不用改；与商品描述冲突时可用上方一键切换。",
+            )
+        c_fab, c_fit, c_prem, c_len = st.columns(4)
+        with c_fab:
+            fabric_sel = st.selectbox(
+                "材质", _fab_opts, format_func=_fab_label, key="ai_fabric"
+            )
+        with c_fit:
+            fit_sel = st.selectbox(
+                "版型", _fit_opts, format_func=_fit_label, key="ai_fit"
+            )
+        with c_prem:
+            prem_sel = st.selectbox(
+                "品牌档次",
+                _prem_opts,
+                format_func=_prem_label,
+                key="ai_premium",
+            )
+        with c_len:
+            len_sel = st.selectbox(
+                "长短", _len_opts, format_func=_len_label, key="ai_length"
+            )
+
+        ai_category = st.session_state.get("ai_advice_category") or category
+        ai_category_cn = category_label(ai_category) if ai_category else category_cn
+        _mass_max_cny, _prem_min_cny = price_bands_cny(ai_category)
+        price_cny = st.number_input(
+            "商品标价（人民币）",
+            min_value=0.0,
+            max_value=20000.0,
+            step=10.0,
+            key="ai_price_cny",
             help=(
-                "无品牌字段时可用品牌代理；也可下方按「当前 AI 品类」人民币价带分档。"
+                f"「{ai_category_cn}」：约 <¥{_mass_max_cny:.0f} 普通，"
+                f"≥¥{_prem_min_cny:.0f} 精选。"
             ),
         )
-    with c_len:
-        len_sel = st.selectbox(
-            "长短",
-            _len_opts,
-            format_func=_len_label,
-            key="ai_length",
-            help="表里没有衣长字段；长短只进入避雷核对提示。",
+        st.caption(
+            f"「{ai_category_cn}」价带：普通 <¥{_mass_max_cny:.0f}，"
+            f"精选 ≥¥{_prem_min_cny:.0f}。"
+        )
+        concern_keys = st.multiselect(
+            "我更担心",
+            options=list(CONCERN_OPTIONS.keys()),
+            format_func=lambda k: CONCERN_OPTIONS.get(k, k),
+            key="ai_concerns",
         )
 
-    _mass_max_cny, _prem_min_cny = price_bands_cny(ai_category)
-    price_cny = st.number_input(
-        "商品标价（人民币，可选 · 按品类价带分档）",
-        min_value=0.0,
-        max_value=20000.0,
-        step=10.0,
-        key="ai_price_cny",
-        help=(
-            f"当前品类「{ai_category_cn}」：约 <¥{_mass_max_cny:.0f} 普通，"
-            f"≥¥{_prem_min_cny:.0f} 精选；中间带需手选。"
-            "不同品类阈值不同（如 T 恤低于外套）。"
-        ),
-    )
-    st.caption(
-        f"「{ai_category_cn}」价带：普通 <¥{_mass_max_cny:.0f}，"
-        f"精选 ≥¥{_prem_min_cny:.0f}（本品类校准）。"
-    )
+    # expander 外也要读到控件值（Streamlit 在 expander 内仍会写入 session_state）
+    ai_category = st.session_state.get("ai_advice_category") or category
+    ai_category_cn = category_label(ai_category) if ai_category else category_cn
+    fabric_sel = st.session_state.get("ai_fabric") or ""
+    fit_sel = st.session_state.get("ai_fit") or ""
+    prem_sel = st.session_state.get("ai_premium") or ""
+    len_sel = st.session_state.get("ai_length") or ""
+    price_cny = float(st.session_state.get("ai_price_cny") or 0.0)
+    concern_keys = list(st.session_state.get("ai_concerns") or [])
+
     _price_info = premium_from_price(
-        float(price_cny) if price_cny and price_cny > 0 else None,
+        float(price_cny) if price_cny > 0 else None,
         currency="CNY",
         category=ai_category,
     )
-    # 档次优先级：手动选择 > 品牌/备注解析 > 标价代理
-    _is_prem: int | None
     if prem_sel != "":
         _is_prem = int(prem_sel)
     elif _parsed.get("is_premium") is not None:
         _is_prem = int(_parsed["is_premium"])
     elif _price_info.get("is_premium") is not None:
         _is_prem = int(_price_info["is_premium"])
-        if _price_info.get("note"):
-            st.caption(_price_info["note"])
     else:
         _is_prem = None
-        if _price_info.get("band") == "mid" and _price_info.get("note"):
-            st.caption(_price_info["note"])
-
-    concern_keys = st.multiselect(
-        "我更担心（可选，进入避雷清单）",
-        options=list(CONCERN_OPTIONS.keys()),
-        format_func=lambda k: CONCERN_OPTIONS.get(k, k),
-        key="ai_concerns",
-    )
 
     _notes = list(_parsed.get("notes") or [])
     if (
@@ -604,7 +588,7 @@ with tab_avoidance:
         "inferred_category": _inferred_cat,
         "scenario_tips": list(_parsed.get("scenario_tips") or []),
         "concerns": list(concern_keys or []),
-        "price_cny": float(price_cny) if price_cny and price_cny > 0 else None,
+        "price_cny": float(price_cny) if price_cny > 0 else None,
         "price_usd": (
             float(_price_info["price_usd"])
             if _price_info.get("price_usd") is not None
@@ -613,29 +597,17 @@ with tab_avoidance:
         "raw_query": _pq,
         "notes": _notes,
     }
-    # 证据锚定 AI 品类（可与页顶词云品类不同）
     advice_evidence = build_structured_evidence(
         ai_category, product_query=_pq, attrs=_attrs
     )
     attr_ev = advice_evidence.get("attribute_evidence") or {}
     layered = build_layered_readout(advice_evidence)
     cov = layered.get("coverage") or {}
+    _cat_conflict = category_note_conflict(ai_category, _inferred_cat)
 
-    st.caption(f"本条建议数字锚定：**{ai_category_cn}**（`{ai_category}`）。")
-    if _cat_conflict.get("conflict"):
-        st.caption(
-            "品类冲突未切换前，生成结果仍按当前 AI 品类；"
-            "请先点上方按钮或手动改「本条 AI 建议使用的品类」。"
-        )
-    if cov.get("warn"):
-        st.warning(cov["warn"])
-    elif attr_ev.get("notes"):
-        st.caption("已映射：" + "；".join(attr_ev["notes"][:4]))
-    if not cov.get("has_mappable"):
-        st.info(
-            "还没选材质 / 版型 / 品牌档次时，生成结果只会是**本品类整体**。"
-            "也可到「③ 退货风险预测」用表单特征看单笔风险分。"
-        )
+    if attr_ev.get("notes"):
+        st.caption("已自动识别：" + "；".join(attr_ev["notes"][:3]))
+    st.caption(f"建议锚定品类：**{ai_category_cn}**")
 
     evidence_df = evidence_to_display_rows(advice_evidence)
     ai_cat_ev = advice_evidence.get("category_evidence") or {}
@@ -643,13 +615,13 @@ with tab_avoidance:
     _conflict_line = ""
     if _cat_conflict.get("conflict"):
         _conflict_line = (
-            f"【品类冲突未切换】备注推断 `{_inferred_cat}`，"
+            f"【品类冲突未切换】商品描述推断 `{_inferred_cat}`，"
             f"但本条仍锚定 `{ai_category}`；正文必须写明当前用的是"
             f"「{ai_category_cn}」数字，不要假装已是推断细类。\n"
         )
     prompt = (
-        f"【用户备注商品】{_pq or '（未填备注，仅属性选择）'}\n"
-        f"品类锚定（本条 AI）：{ai_category_cn}（`{ai_category}`）。\n"
+        f"【用户提出要购买的商品】{_pq or '（未填写，按当前品类给建议）'}\n"
+        f"品类锚定：{ai_category_cn}（`{ai_category}`）。\n"
         + _conflict_line
         + "请分层回答：①本品类基线；②有则引用属性切片；"
         "③品牌/系列/长短无专属统计时只给核对清单并明确声明。\n"
@@ -661,7 +633,10 @@ with tab_avoidance:
         + prompt
     )
 
-    with st.expander("数字对照（三层：基线 / 切片 / 表外清单）", expanded=True):
+    with st.expander(
+        "数字对照（基线 / 切片 / 表外）",
+        expanded=defense_mode,
+    ):
         l1 = layered.get("layer1") or {}
         st.markdown(f"**{l1.get('title', '① 本品类基线')}**（{ai_category_cn}）")
         if ai_cat_ev:
@@ -731,7 +706,7 @@ with tab_avoidance:
         data = result.get("data") or {}
         st.markdown(f"**{title}**")
         if _pq:
-            st.caption(f"备注商品：{_pq}")
+            st.caption(f"针对商品：{_pq}")
         mode = result.get("fallback_mode", "none")
         if defense_mode:
             if result.get("ok"):
@@ -791,16 +766,11 @@ with tab_avoidance:
                     st.caption("模型原始输出预览：")
                     st.code(result.get("raw_preview") or "", language="text")
 
-    if not cov.get("has_mappable") and not _pq:
-        st.caption("请至少选择一项材质/版型/档次，或填写备注后再生成。")
+    if not _pq:
+        st.caption("可先填写商品名再生成；不填则按当前品类给建议。")
 
     if st.button("生成建议：其他人为什么退货 · 避雷要点", type="primary"):
-        if not cov.get("has_mappable"):
-            st.warning(
-                "当前缺少可统计属性：将只输出品类整体 + 表外清单。"
-                "建议先补选材质/版型/档次。"
-            )
-        with st.spinner("正在根据属性与备注生成建议…"):
+        with st.spinner("正在生成避雷建议…"):
             try:
                 api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
             except Exception:
