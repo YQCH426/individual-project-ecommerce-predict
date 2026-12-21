@@ -56,11 +56,14 @@ parse_product_query = _prompt_evidence.parse_product_query
 build_layered_readout = _prompt_evidence.build_layered_readout
 category_note_conflict = _prompt_evidence.category_note_conflict
 infer_category_from_text = _prompt_evidence.infer_category_from_text
+premium_from_price = _prompt_evidence.premium_from_price
 CATEGORY_BUYER_HINTS = _prompt_evidence.CATEGORY_BUYER_HINTS
 FABRIC_CN = _prompt_evidence.FABRIC_CN
 FIT_CN = _prompt_evidence.FIT_CN
 LENGTH_CN = _prompt_evidence.LENGTH_CN
 CONCERN_OPTIONS = _prompt_evidence.CONCERN_OPTIONS
+PRICE_PREMIUM_USD = _prompt_evidence.PRICE_PREMIUM_USD
+PRICE_MASS_USD = _prompt_evidence.PRICE_MASS_USD
 
 _rees46 = _load_local("rees46_funnel")
 rees46_funnel_csv_available = _rees46.funnel_csv_available
@@ -445,8 +448,8 @@ with tab_avoidance:
         st.text_input(
             "备注商品名（可解析到细类与属性）",
             key="ai_product_query",
-            placeholder="例如：全棉时代内衣 / Lululemon define短款",
-            help="写出「内衣」等细类词可推断品类；品牌只作档次代理，不当成品类。",
+            placeholder="例如：羊毛修身针织衫 / 亚麻长款连衣裙",
+            help="可写细类词（如内衣、连衣裙）与材质/版型；品牌名仅作档次代理，不当成品类。",
         )
     _pq = (st.session_state.get("ai_product_query") or "").strip()
     _parsed = parse_product_query(_pq)
@@ -524,7 +527,10 @@ with tab_avoidance:
             _prem_opts,
             format_func=_prem_label,
             key="ai_premium",
-            help="数据无品牌名；大牌按精选档对照，不是该品牌专属退货率。",
+            help=(
+                "无品牌字段时可用品牌代理；也可下方填标价："
+                f"约 ≥${PRICE_PREMIUM_USD:.0f} 精选、<${PRICE_MASS_USD:.0f} 普通。"
+            ),
         )
     with c_len:
         len_sel = st.selectbox(
@@ -535,6 +541,33 @@ with tab_avoidance:
             help="表里没有衣长字段；长短只进入避雷核对提示。",
         )
 
+    price_usd = st.number_input(
+        "商品标价（美元，可选 · 按价格分档）",
+        min_value=0.0,
+        max_value=2000.0,
+        step=5.0,
+        key="ai_price_usd",
+        help=(
+            f"表内精选档与标价相关约 0.79；≥${PRICE_PREMIUM_USD:.0f} 约 96% 为精选档。"
+            "未选手动档次时，用标价自动代理；中间带需手选。"
+        ),
+    )
+    _price_info = premium_from_price(float(price_usd) if price_usd and price_usd > 0 else None)
+    # 档次优先级：手动选择 > 品牌/备注解析 > 标价代理
+    _is_prem: int | None
+    if prem_sel != "":
+        _is_prem = int(prem_sel)
+    elif _parsed.get("is_premium") is not None:
+        _is_prem = int(_parsed["is_premium"])
+    elif _price_info.get("is_premium") is not None:
+        _is_prem = int(_price_info["is_premium"])
+        if _price_info.get("note"):
+            st.caption(_price_info["note"])
+    else:
+        _is_prem = None
+        if _price_info.get("band") == "mid" and _price_info.get("note"):
+            st.caption(_price_info["note"])
+
     concern_keys = st.multiselect(
         "我更担心（可选，进入避雷清单）",
         options=list(CONCERN_OPTIONS.keys()),
@@ -542,18 +575,28 @@ with tab_avoidance:
         key="ai_concerns",
     )
 
+    _notes = list(_parsed.get("notes") or [])
+    if (
+        prem_sel == ""
+        and _parsed.get("is_premium") is None
+        and _price_info.get("note")
+        and _price_info.get("is_premium") is not None
+    ):
+        _notes.append(_price_info["note"])
+
     _attrs = {
         "fabric": fabric_sel or None,
         "fit_type": fit_sel or None,
-        "is_premium": int(prem_sel) if prem_sel != "" else None,
+        "is_premium": _is_prem,
         "length_hint": len_sel or None,
         "brand_mention": _parsed.get("brand_mention"),
         "series_mention": _parsed.get("series_mention"),
         "inferred_category": _inferred_cat,
         "scenario_tips": list(_parsed.get("scenario_tips") or []),
         "concerns": list(concern_keys or []),
+        "price_usd": float(price_usd) if price_usd and price_usd > 0 else None,
         "raw_query": _pq,
-        "notes": list(_parsed.get("notes") or []),
+        "notes": _notes,
     }
     # 证据锚定 AI 品类（可与页顶词云品类不同）
     advice_evidence = build_structured_evidence(
@@ -1286,7 +1329,7 @@ with tab_theory:
     brand_md = TABLES_DIR / "appendix_brand_external.md"
     st.subheader("品牌 / 系列场景：只有代理，没有专属退货率")
     st.caption(
-        "主表没有品牌和货号。写 Lululemon、Define 时，系统最多映射到精选档或修身版型，"
+        "主表没有品牌和货号。提到具体品牌或系列时，系统最多映射到精选档/版型代理，"
         "再配场景核对清单——**不会**编造该品牌退货率。本附录不进预测模型。"
     )
     if brand_csv.exists():

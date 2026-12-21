@@ -134,68 +134,40 @@ LENGTH_BUYER_TIPS = {
     "midi": "核对腰线到下摆长度；中长款看「显矮、卡腿、开叉位置」评价。",
     "long": "核对衣长/裙长与身高；长款看「拖地、开叉、走路绊脚」晒图。",
 }
-# 数据无品牌字段：常见大牌关键词 → 精选档代理；平价关键词 → 普通档
-PREMIUM_BRAND_KEYWORDS = (
-    "拉夫劳伦",
-    "ralph lauren",
-    "polo ralph",
-    "ralphlauren",
-    "lululemon",
-    "lulu lemon",
-    "露露乐蒙",
-    "lulu",
-    "nike",
-    "耐克",
-    "adidas",
-    "阿迪达斯",
-    "arc'teryx",
-    "arcteryx",
-    "始祖鸟",
-    "patagonia",
-    "巴塔哥尼亚",
-    "canada goose",
-    "加拿大鹅",
-    "moncler",
-    "盟可睐",
-    "gucci",
-    "古驰",
-    "lv",
-    "路易威登",
-    "香奈儿",
-    "chanel",
-    "迪奥",
-    "dior",
-    "爱马仕",
-    "hermes",
-    "hermès",
-    "prada",
-    "普拉达",
-    "burberry",
-    "巴宝莉",
-    "max mara",
-    "maxmara",
-    "theory",
-    "acne",
-    "issey",
-    "三宅一生",
+# 数据无品牌字段：品牌别名 → 精选/普通档代理。
+# 英文短词必须整词匹配，避免 lv/hm/gap/nike 等误伤普通句子。
+PREMIUM_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("拉夫劳伦", ("拉夫劳伦", "ralph lauren", "ralphlauren", "polo ralph lauren")),
+    ("露露乐蒙", ("露露乐蒙", "lululemon", "lulu lemon")),
+    ("耐克", ("耐克", "nike")),
+    ("阿迪达斯", ("阿迪达斯", "adidas")),
+    ("始祖鸟", ("始祖鸟", "arc'teryx", "arcteryx")),
+    ("巴塔哥尼亚", ("巴塔哥尼亚", "patagonia")),
+    ("加拿大鹅", ("加拿大鹅", "canada goose")),
+    ("盟可睐", ("盟可睐", "moncler")),
+    ("古驰", ("古驰", "gucci")),
+    ("路易威登", ("路易威登", "louis vuitton", "louisvuitton")),
+    ("香奈儿", ("香奈儿", "chanel")),
+    ("迪奥", ("迪奥", "dior")),
+    ("爱马仕", ("爱马仕", "hermes", "hermès")),
+    ("普拉达", ("普拉达", "prada")),
+    ("巴宝莉", ("巴宝莉", "burberry")),
+    ("Max Mara", ("max mara", "maxmara")),
+    ("三宅一生", ("三宅一生", "issey miyake")),
 )
-MASS_BRAND_KEYWORDS = (
-    "优衣库",
-    "uniqlo",
-    "zara",
-    "hm",
-    "h&m",
-    "shein",
-    "希音",
-    "gap",
-    "old navy",
-    "forever 21",
-    "全棉时代",
-    "purcotton",
-    "淘宝店",
-    "平价",
-    "快时尚",
+MASS_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("优衣库", ("优衣库", "uniqlo")),
+    ("Zara", ("zara",)),
+    ("H&M", ("h&m", "h & m")),
+    ("希音", ("希音", "shein")),
+    ("Gap", ("gap",)),
+    ("Old Navy", ("old navy", "oldnavy")),
+    ("Forever 21", ("forever 21", "forever21")),
+    ("全棉时代", ("全棉时代", "purcotton")),
 )
+# 表内 is_premium 与 price_usd 高度相关：精选档均价约 $143，普通档约 $55；≥$100 约 96% 为精选
+PRICE_PREMIUM_USD = 100.0
+PRICE_MASS_USD = 80.0
 # 系列/货号场景 → 属性代理（非该系列专属退货率）
 SERIES_LEXICON: dict[str, dict[str, Any]] = {
     "define": {
@@ -297,11 +269,68 @@ def _load_attribute_slices_table() -> pd.DataFrame:
 
 
 def _kw_hit(raw: str, low: str, kw: str) -> bool:
+    """中文子串；英文/数字要求整词（两侧非字母数字），降低短词误伤。"""
     if not kw:
         return False
-    if kw.isascii():
-        return kw.lower() in low
-    return kw in raw
+    if not kw.isascii():
+        return kw in raw
+    esc = re.escape(kw.lower())
+    return bool(re.search(rf"(?<![a-z0-9]){esc}(?![a-z0-9])", low))
+
+
+def _match_brand_alias(
+    raw: str, low: str, aliases: tuple[tuple[str, tuple[str, ...]], ...]
+) -> str | None:
+    """返回命中的规范品牌名；别名按长度降序匹配。"""
+    ranked: list[tuple[int, str, str]] = []
+    for canon, keys in aliases:
+        for kw in keys:
+            ranked.append((len(kw), canon, kw))
+    for _, canon, kw in sorted(ranked, key=lambda x: x[0], reverse=True):
+        if _kw_hit(raw, low, kw):
+            return canon
+    return None
+
+
+def premium_from_price(price_usd: float | None) -> dict[str, Any]:
+    """
+    用标价代理档次（与表内 is_premium 校准）。
+    ≥$100 → 精选；<$80 → 普通；中间带不自动定档。
+    """
+    if price_usd is None:
+        return {"is_premium": None, "note": "", "band": None}
+    try:
+        p = float(price_usd)
+    except (TypeError, ValueError):
+        return {"is_premium": None, "note": "", "band": None}
+    if p <= 0 or pd.isna(p):
+        return {"is_premium": None, "note": "", "band": None}
+    if p >= PRICE_PREMIUM_USD:
+        return {
+            "is_premium": 1,
+            "band": "high",
+            "note": (
+                f"标价约 ${p:.0f} ≥${PRICE_PREMIUM_USD:.0f} → 按精选档代理"
+                "（与表内 is_premium 高度一致，非品牌专属）"
+            ),
+        }
+    if p < PRICE_MASS_USD:
+        return {
+            "is_premium": 0,
+            "band": "low",
+            "note": (
+                f"标价约 ${p:.0f} <${PRICE_MASS_USD:.0f} → 按普通档代理"
+                "（与表内 is_premium 高度一致，非品牌专属）"
+            ),
+        }
+    return {
+        "is_premium": None,
+        "band": "mid",
+        "note": (
+            f"标价约 ${p:.0f} 落在 ${PRICE_MASS_USD:.0f}–${PRICE_PREMIUM_USD:.0f} "
+            "中间带，请手动选档或结合品牌/材质。"
+        ),
+    }
 
 
 def infer_category_from_text(text: str | None) -> str | None:
@@ -375,15 +404,15 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
                 out["length_hint"] = meta["length_hint"]
             break
 
-    # 面料（长词优先）；「全棉时代」品牌名里的全棉仍可作棉质代理
+    # 面料（长词优先；不用单字「棉」，减少误伤）
     fabric_patterns: list[tuple[str, tuple[str, ...]]] = [
-        ("cotton_stretch", ("弹力棉", "莱卡", "cotton stretch", "棉氨", "带弹力的棉")),
+        ("cotton_stretch", ("弹力棉", "莱卡", "cotton stretch", "棉氨")),
         ("polyester", ("聚酯", "涤纶", "polyester", "化纤")),
-        ("cotton", ("纯棉", "全棉", "棉质", "棉料", "棉混", " cotton", "棉")),
+        ("cotton", ("纯棉", "全棉", "棉质", "棉料", "棉混", "cotton")),
         ("wool", ("羊绒", "羊毛", "毛呢", "wool", "cashmere")),
         ("silk", ("真丝", "丝绸", "桑蚕丝", "silk")),
         ("linen", ("亚麻", "麻质", "linen", "麻料")),
-        ("denim", ("牛仔", "denim")),
+        ("denim", ("牛仔布", "牛仔面料", "牛仔", "denim")),
         ("blend", ("混纺", "blend")),
         ("jersey", ("jersey", "汗布")),
     ]
@@ -420,38 +449,30 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
             )
             break
 
-    # 品牌：长词优先（按关键词长度降序）
-    brand_hit = None
-    for kw in sorted(PREMIUM_BRAND_KEYWORDS, key=lambda x: len(x), reverse=True):
-        if _kw_hit(raw, low, kw):
-            # 避免单独 lulu 误伤无品牌英文句；要求词界或中文
-            if kw == "lulu" and "lululemon" not in low and "露露" not in raw:
-                if not re.search(r"\blulu\b", low):
-                    continue
-            brand_hit = kw
-            out["is_premium"] = 1
-            out["brand_mention"] = kw
+    # 品牌：规范名 + 整词匹配；「平价/快时尚」只作档次短语，不算品牌
+    brand_hit = _match_brand_alias(raw, low, PREMIUM_BRAND_ALIASES)
+    if brand_hit:
+        out["is_premium"] = 1
+        out["brand_mention"] = brand_hit
+        out["notes"].append(
+            f"识别品牌「{brand_hit}」→按精选/高价档对照（数据无品牌字段）"
+        )
+    else:
+        brand_hit = _match_brand_alias(raw, low, MASS_BRAND_ALIASES)
+        if brand_hit:
+            out["is_premium"] = 0
+            out["brand_mention"] = brand_hit
             out["notes"].append(
-                f"识别品牌词「{kw}」→按精选/高价档对照（数据无品牌字段）"
+                f"识别品牌「{brand_hit}」→按普通价位档对照（数据无品牌字段）"
             )
-            break
-    if brand_hit is None:
-        for kw in sorted(MASS_BRAND_KEYWORDS, key=lambda x: len(x), reverse=True):
-            if _kw_hit(raw, low, kw):
-                brand_hit = kw
-                out["is_premium"] = 0
-                out["brand_mention"] = kw
-                out["notes"].append(
-                    f"识别品牌/价位词「{kw}」→按普通价位档对照（数据无品牌字段）"
-                )
-                break
+
     if out["is_premium"] is None:
         if any(k in raw for k in ("高端", "大牌", "轻奢", "精品", "设计师")):
             out["is_premium"] = 1
             out["notes"].append("识别「高端/大牌」表述→精选档")
-        elif any(k in raw for k in ("平价", "便宜", "百元内", "性价比")):
+        elif any(k in raw for k in ("平价", "便宜", "百元内", "性价比", "快时尚")):
             out["is_premium"] = 0
-            out["notes"].append("识别「平价」表述→普通档")
+            out["notes"].append("识别「平价/快时尚」表述→普通档")
 
     # 系列已暗示精选时补齐
     if series_hit and out["is_premium"] is None:
