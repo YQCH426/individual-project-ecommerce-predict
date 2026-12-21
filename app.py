@@ -43,6 +43,9 @@ plot_feature_importance = _return_model.plot_feature_importance
 plot_roc_curve = _return_model.plot_roc_curve
 predict_return_risk = _return_model.predict_return_risk
 train_return_model = _return_model.train_return_model
+train_or_load_return_model = getattr(
+    _return_model, "train_or_load_return_model", train_return_model
+)
 
 _prompt_evidence = _load_local("prompt_evidence")
 SYSTEM_PROMPT = _prompt_evidence.SYSTEM_PROMPT
@@ -123,14 +126,16 @@ def load_behavior_funnel_cached(random_state: int = 42):
     return build_behavior_funnel(random_state=random_state)
 
 
-@st.cache_resource(show_spinner="正在训练随机森林（仅首次）...")
-def load_return_model_cached(feature_set: str = "at_order"):
+@st.cache_resource(show_spinner="正在加载退货模型（仅首次）...")
+def load_return_model_cached(feature_set: str = "pre_decision"):
     """
-    持久缓存随机森林。禁用 ttl=0：所有 tab 每次 rerun 都会执行本页代码，
-    否则 Cloud 反复训练超时 → “Oh no. Error running app.”
+    优先读 outputs/models 磁盘缓存，缺失再训练。
+    Streamlit cache_resource 避免同会话重复加载。
     """
     n_est = 80 if _IS_CLOUD else 200
-    return train_return_model(feature_set=feature_set, n_estimators=n_est)
+    return train_or_load_return_model(
+        feature_set=feature_set, n_estimators=n_est
+    )
 
 
 @st.cache_data(show_spinner=False)
@@ -264,7 +269,8 @@ with st.expander("三套数据各答什么（完整说明）", expanded=False):
         "- **① 结论**：选品类 + 勾选材质/版型/档次 → 分层给退货基线、属性切片与表外清单（品牌无专属率）。\n"
         "- **② 犹豫**：天池全站行为，没有商品名，不能说成某个细类的弃购率。\n"
         "- **⑤ 换品类**：另一套公开数据；服装细类加购多为 0，不能解释①的退货。\n"
-        "- **④ 附录**：男装 / 美妆 / 数码是行业对照，**没有**混进预测模型。"
+        "- **④ 附录**：男装 / 美妆 / 数码是行业对照，**没有**混进预测模型。\n"
+        "- **可点击数据源链接**（天池 / REES46 / 退货寻源）见 **④ 研究说明**。"
     )
 
 if defense_mode:
@@ -272,8 +278,10 @@ if defense_mode:
         st.markdown(
             "- **退货侧**（词云 / AI）：`fashion_returns_master.csv` 服装/时尚 10 细类；"
             "**不含**男装、美妆、数码。品类选择**仅在①页**。\n"
-            "- **行为侧**（购买转化页）：匿名 `category_id` 宏观漏斗，**不与**服装细类硬对齐。\n"
-            "- **③ 预测**用表单自填特征，不依赖①的品类选择。"
+            "- **行为侧**（购买转化页）：`UserBehavior.csv`（天池）；匿名 `category_id` 宏观漏斗，"
+            "**不与**服装细类硬对齐。\n"
+            "- **③ 预测**用表单自填特征，不依赖①的品类选择。\n"
+            "- **完整 URL 与指标口径**见 **④ 研究说明 → 数据源链接**（此处不重复粘贴）。"
         )
         if CLOUD_DEGRADED:
             _deg_bits = []
@@ -308,6 +316,10 @@ tab_avoidance, tab_behavior, tab_model, tab_theory, tab_rees46 = st.tabs(
 with tab_avoidance:
     st.subheader("① 你想买什么？")
     st.caption("选出品类后，下面立刻给出结论：别人为什么退、你该避什么。")
+    if defense_mode:
+        st.caption(
+            "本页用退货主表（同③）；可点击数据源链接见 **④ 研究说明**，此处不堆外链。"
+        )
     if fashion_categories:
         category = st.selectbox(
             "我想买…",
@@ -369,6 +381,10 @@ with tab_avoidance:
             f"**避雷要点**：{buyer_hint} "
             f"退货里约 **{gap_share:.0%}** 是到手和买之前想的不一样"
             "（尺码偏大或偏小、版型、颜色或质量），不是单纯改主意。"
+        )
+        st.caption(
+            "以上为历史订单统计与属性代理，**不是**对某品牌/某 SKU 的下单担保；"
+            "表内无品牌专属退货率。"
         )
 
         if cat_ev.get("return_rate") is not None:
@@ -844,6 +860,12 @@ with tab_behavior:
         "**先看这个**：很多人把东西放进购物车后没买完。"
         "这是整个平台的数（天池行为数据的汇总），不是①里某件衣服自己的退货。"
     )
+    st.markdown(
+        "数据源：[天池 · User Behavior Data from Taobao（dataset/649）]"
+        "(https://tianchi.aliyun.com/dataset/649)"
+        " · 公开数据集；本项目未参赛，无官方预测排名。"
+        "本页用本仓库漏斗/弃单等复现指标。"
+    )
     if defense_mode:
         with st.expander("数据边界（答辩）", expanded=True):
             st.markdown(
@@ -935,8 +957,19 @@ with tab_model:
     st.header("这笔单会不会退")
     st.info(
         "**先看这个**：用历史订单估一笔单会不会退。"
-        "下面三种算法比的是排序能力（AUC）：逻辑回归和随机森林差不多；"
-        "滑条演示用随机森林，是为了同时看哪些信息在起作用。"
+        "默认用「下单前可得」特征，对齐付款前避雷；"
+        "「含下单瞬间尺码」AUC 更高，但是下单后才有的信息。"
+        "表中数字是本仓库复现指标，**不是**外部竞赛官方排名。"
+    )
+    st.markdown(
+        "本页主表寻源：仓库 `outputs/tables/fashion_returns_provenance.md`"
+        "（SHA-256 可核验；未锁定唯一官方 dataset URL）。"
+        "相近代码线索（**非**下载页）："
+        "https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39"
+        " · 三源完整链接见 **④ 研究说明**。"
+    )
+    st.caption(
+        "风险分是历史订单上的统计估计，不是对某一笔真实下单的担保。"
     )
     _cmp_path = TABLES_DIR / "model_comparison_metrics.csv"
     if _cmp_path.exists():
@@ -966,14 +999,18 @@ with tab_model:
             "森林准确率更高（79.8% 对 76.3%），但更少把订单判成会退（召回 0.61 对 0.74）。"
             "去掉尺码、版型、评价这些信息后，两种模型都会明显变差，拉开差距的是特征，不是算法。"
             "下面按钮训练的是你选的那一套特征：默认「下单前可得」看不到下单瞬间的尺码偏差，分数会低于这张全特征表。"
+            "以上 AUC/准确率为本研究仓库复现指标，不是外部 Kaggle/天池竞赛官方排名。"
         )
     if defense_mode:
         with st.expander("建模口径（答辩）", expanded=True):
             st.markdown(
                 """
                 - 数据：`fashion_returns_master.csv`；预测 `returned`；与行为漏斗分离。
+                - 来源：公开检索未锁定唯一官方 dataset URL（见 `fashion_returns_provenance.md`）；
+                  天池 / REES46 为漏斗与扩展源，**非本页主赛**；完整 URL 见④。
                 - 时点：`pre_decision`=浏览阶段；`at_order`=加下单瞬间尺码等；`return_reason` 永不入模。
                 - 防泄漏：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准分档。
+                - **指标口径**：LR/RF AUC 为本项目同划分复现结果，**非**外部竞赛名次（本项目未提交对应官方榜）。
                 """
             )
 
@@ -1003,9 +1040,13 @@ with tab_model:
             horizontal=True,
             format_func=lambda x: _fs_labels.get(x, x),
             help=(
-                "底层键不变：pre_decision / at_order / basic。"
-                "与 return_model 决策时点白名单一致。"
+                "默认 pre_decision=付款前可得。"
+                "at_order 含下单瞬间尺码等，分数通常更高，但不能当成「下单前就能看到」。"
             ),
+        )
+        st.caption(
+            "推荐先看「下单前可得」。含下单瞬间尺码的那套更像事后复盘，"
+            "AUC 会更高，但不等于避雷助手在付款前拥有同样信息。"
         )
         if defense_mode:
             st.caption(
@@ -1034,6 +1075,10 @@ with tab_model:
             f"AUC **{metrics['auc']:.3f}**，F1 **{metrics['f1']:.0%}**"
             f"（{_fs_labels.get(model_result.feature_set, model_result.feature_set)}）。"
             "全特征上它没有明显强过逻辑回归，对照见上方。"
+        )
+        st.caption(
+            "此处 AUC / 准确率 / F1 均为本仓库泄漏安全划分上的复现指标，"
+            "不是外部竞赛官方排名。"
         )
 
         # ---------- 互动演示提前：访客先理解「能干什么」 ----------
@@ -1227,6 +1272,26 @@ with tab_theory:
         "购物车数据和服装退货是两套数，不能说成同一个品类的因果。"
     )
 
+    st.subheader("数据源链接（可点击）")
+    st.caption("下列为公开数据页/寻源说明；本项目未参加官方排行榜，数字为本仓库复现指标。")
+    st.markdown(
+        """
+1. **退货建模主表** `fashion_returns_master.csv`  
+   - 寻源说明：`outputs/tables/fashion_returns_provenance.md`（SHA-256 可核验；公开检索未锁定唯一官方 dataset URL）  
+   - 主题相近代码线索（**非**本表下载页）：https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39  
+   - 本项目指标：LR AUC ≈ 0.837，RF AUC ≈ 0.834（同划分；非竞赛名次）  
+   - 有官方链的对照候选（不进主模型）：`outputs/tables/appendix_public_sources.md`
+
+2. **宏观行为漏斗**（天池）  
+   - https://tianchi.aliyun.com/dataset/649  
+   - 本项目指标：cart 弃单约 52.1%，cart→buy 约 47.9%，中位间隔约 42.3 h
+
+3. **扩展可读品类漏斗**（REES46 / Kaggle）  
+   - https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store  
+   - 用途：⑤ 扩展页；与退货细类不对齐；非退货建模主源
+        """
+    )
+
     hyp_path = TABLES_DIR / "hypothesis_tests_summary.md"
     upgrade_path = TABLES_DIR / "theory_tech_upgrade_acceptance.md"
     timing_metrics = TABLES_DIR / "decision_timing_model_metrics.csv"
@@ -1308,6 +1373,14 @@ with tab_theory:
     if appendix_md.exists():
         with st.expander("附录全文（口径 · 来源 · 报告写法）", expanded=False):
             st.markdown(appendix_md.read_text(encoding="utf-8"))
+    _pub_src = TABLES_DIR / "appendix_public_sources.md"
+    if _pub_src.exists():
+        with st.expander("有官方链接的公开对照源（不进主模型）", expanded=False):
+            st.markdown(_pub_src.read_text(encoding="utf-8"))
+    _pub_src = TABLES_DIR / "appendix_public_sources.md"
+    if _pub_src.exists():
+        with st.expander("有官方链接的公开对照源（不进主模型）", expanded=False):
+            st.markdown(_pub_src.read_text(encoding="utf-8"))
 
     # ---------- 附录：品牌/系列场景（不进主模型、不与主表伪对齐） ----------
     brand_csv = TABLES_DIR / "appendix_brand_external.csv"
@@ -1353,6 +1426,11 @@ with tab_rees46:
     st.info(
         "**先看这个**：换手机、裙子这些叫得出名字的品类，从浏览到购买的数字会变。"
         "这是另一套公开数据（REES46），不是天池购物车，也不能和①的退货对上。"
+    )
+    st.markdown(
+        "数据源：[Kaggle · eCommerce behavior data from multi category store]"
+        "(https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store)"
+        " · 非退货建模主源；本项目未据此提交竞赛榜。"
     )
     if not rees46_funnel_csv_available():
         st.error(
@@ -1444,7 +1522,8 @@ with tab_rees46:
         )
         with st.expander("本页数据口径", expanded=defense_mode):
             st.markdown(
-                f"- 来源：`{_r46_meta.get('source', 'REES46')}`\n"
+                f"- 来源：`{_r46_meta.get('source', 'REES46')}` · "
+                "[Kaggle 数据集页](https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store)\n"
                 f"- 事件样本约 `{_r46_meta.get('n_events_raw', '—')}` 条"
                 f"（`{_r46_meta.get('sample_note', '')}`）\n"
                 f"- 有 `category_code` 的事件约 "

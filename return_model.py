@@ -38,11 +38,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import joblib
 import matplotlib
 
 matplotlib.use("Agg")  # 无交互后端：Streamlit / 命令行都能稳定出图
@@ -75,9 +77,14 @@ BASE_DIR = Path(__file__).resolve().parent
 CSV_PATH = BASE_DIR / "fashion_returns_master.csv"
 FONT_PATH = BASE_DIR / "NotoSansSC-Regular.ttf"
 OUTPUT_DIR = BASE_DIR / "output"  # 已被 .gitignore 忽略，不入库
+MODEL_CACHE_DIR = BASE_DIR / "outputs" / "models"
 
 # 随机种子：保证实验结果可复现
 RANDOM_STATE = 42
+# 与 provenance 一致；加载缓存前校验，避免静默用错数据版本
+EXPECTED_CSV_SHA256 = (
+    "b7922475b08340d04c7ccdd50f1239405088ed226ab5b0da6c30fef2a6febcc4"
+)
 
 # 中文字体：让图表标题、坐标轴、中文特征名正常显示
 if FONT_PATH.exists():
@@ -674,6 +681,147 @@ def train_return_model(
         calibration=cal,
         construct_importance=construct_imp,
     )
+
+
+def csv_sha256(csv_path: str | Path = CSV_PATH) -> str:
+    """计算退货主表 SHA-256（与 provenance 对照）。"""
+    data = Path(csv_path).read_bytes()
+    return hashlib.sha256(data).hexdigest()
+
+
+def model_cache_path(
+    feature_set: str,
+    n_estimators: int = 200,
+    random_state: int = RANDOM_STATE,
+    csv_digest: str | None = None,
+) -> Path:
+    """磁盘缓存文件名：特征集 × 树数 × 种子 × 数据哈希前 12 位。"""
+    digest = (csv_digest or EXPECTED_CSV_SHA256)[:12]
+    name = f"rf_{feature_set}_n{n_estimators}_rs{random_state}_{digest}.joblib"
+    return MODEL_CACHE_DIR / name
+
+
+def save_return_model_result(
+    result: ReturnModelResult,
+    path: str | Path | None = None,
+    n_estimators: int = 200,
+    random_state: int = RANDOM_STATE,
+) -> Path:
+    """
+    序列化到 outputs/models。
+    不写入完整 ``data`` 表（避免几十 MB）；加载后再按需挂回 CSV。
+    """
+    MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    out = Path(path) if path else model_cache_path(
+        result.feature_set or "at_order",
+        n_estimators=n_estimators,
+        random_state=random_state,
+    )
+    slim = ReturnModelResult(
+        model=result.model,
+        metrics=result.metrics,
+        confusion=result.confusion,
+        importance_df=result.importance_df,
+        y_test=result.y_test,
+        y_pred=result.y_pred,
+        y_proba=result.y_proba,
+        train_size=result.train_size,
+        test_size=result.test_size,
+        defaults=result.defaults,
+        data=pd.DataFrame(),  # 占位；load 时挂回
+        feature_set=result.feature_set,
+        feature_columns=result.feature_columns,
+        decision_threshold=result.decision_threshold,
+        risk_band_low=result.risk_band_low,
+        risk_band_high=result.risk_band_high,
+        calibration=result.calibration,
+        construct_importance=result.construct_importance,
+    )
+    payload = {
+        "version": 2,
+        "csv_sha256": EXPECTED_CSV_SHA256,
+        "n_estimators": int(n_estimators),
+        "random_state": int(random_state),
+        "result": slim,
+    }
+    joblib.dump(payload, out, compress=3)
+    return out
+
+
+def load_return_model_result(
+    feature_set: str = "pre_decision",
+    n_estimators: int = 200,
+    random_state: int = RANDOM_STATE,
+    csv_path: str | Path = CSV_PATH,
+    path: str | Path | None = None,
+) -> Optional[ReturnModelResult]:
+    """
+    从磁盘加载缓存。数据哈希不一致或文件缺失时返回 None（由调用方重训）。
+    """
+    out = Path(path) if path else model_cache_path(
+        feature_set, n_estimators=n_estimators, random_state=random_state
+    )
+    if not out.exists():
+        return None
+    try:
+        actual = csv_sha256(csv_path)
+    except FileNotFoundError:
+        return None
+    if actual != EXPECTED_CSV_SHA256:
+        return None
+    try:
+        payload = joblib.load(out)
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("csv_sha256") != actual:
+        return None
+    result = payload.get("result")
+    if not isinstance(result, ReturnModelResult):
+        return None
+    if (result.feature_set or "") != feature_set:
+        return None
+    # 业务结论等可能用到 data：挂回全表（与训练时一致）
+    try:
+        result.data = load_returns_dataset(csv_path)
+    except Exception:
+        pass
+    return result
+
+
+def train_or_load_return_model(
+    csv_path: str | Path = CSV_PATH,
+    test_size: float = TEST_SIZE,
+    random_state: int = RANDOM_STATE,
+    n_estimators: int = 200,
+    feature_set: str = "pre_decision",
+    force_retrain: bool = False,
+) -> ReturnModelResult:
+    """优先读 outputs/models 缓存；缺失或不匹配则训练并写入。"""
+    if not force_retrain:
+        cached = load_return_model_result(
+            feature_set=feature_set,
+            n_estimators=n_estimators,
+            random_state=random_state,
+            csv_path=csv_path,
+        )
+        if cached is not None:
+            return cached
+    result = train_return_model(
+        csv_path=csv_path,
+        test_size=test_size,
+        random_state=random_state,
+        n_estimators=n_estimators,
+        feature_set=feature_set,
+    )
+    try:
+        save_return_model_result(
+            result,
+            n_estimators=n_estimators,
+            random_state=random_state,
+        )
+    except Exception:
+        pass
+    return result
 
 
 # ---------------------------------------------------------------------------
