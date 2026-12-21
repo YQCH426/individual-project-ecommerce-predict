@@ -1,0 +1,7 @@
+scene_id,scene_cn,data_role,mapped_proxy,checklist_plain,compared_to_master,source_note
+athletic_premium,轻奢运动品牌（如 Lululemon）,external_scene_checklist,is_premium=1 + fit 常偏 slim；非品牌专属退货率,核对压缩感/起球/衣长厘米与同身高晒图；评价搜偏小、勒、起球,主表无品牌列；不可写成该品牌退货率,公开买家社区与品类常识整理（非本项目订单微数据）
+athletic_mass,平价运动/快时尚运动线,external_scene_checklist,is_premium=0 + fabric 常偏 polyester/blend,核对透色、线头、洗后变形；对比常穿运动码,主表无品牌列；用普通价位档代理,行业常识 + 本项目 premium 对照
+luxury_apparel,时装大牌成衣,external_scene_checklist,is_premium=1,核对版型与专柜尺码差异、养护与起球；仍常见合身类落差,主表无品牌列；精选档代理,行业综述；与本项目合身主导一致
+mass_fast_fashion,平价快时尚,external_scene_checklist,is_premium=0,核对色差、缩水、尺码表是否乱；优先看差评关键词,主表无品牌列；普通档代理,行业综述
+series_define_like,Define 类修身压缩上衣（系列场景）,external_scene_checklist,fit_type=slim + is_premium=1；短款另附衣长清单,搜偏小/勒腋下/起球；短款再核衣长,系列名不在主表；仅场景代理,产品线公开描述 + 本项目 slim/premium 切片
+no_brand_in_master,主数据品牌覆盖说明,boundary,无,本项目 fashion_returns_master 不含品牌/货号/衣长字段；AI 避雷只能做到品类+面料+版型+精选档,扩真品牌库须另开附录且禁止与主表伪对齐,schema 审计
