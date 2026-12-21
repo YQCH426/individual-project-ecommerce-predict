@@ -165,12 +165,33 @@ MASS_BRAND_ALIASES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("Forever 21", ("forever 21", "forever21")),
     ("全棉时代", ("全棉时代", "purcotton")),
 )
-# 表内价为美元；界面用人民币。换算后阈值与 is_premium 对齐：≥$100 约 96% 为精选
+# 表内价为美元；界面用人民币。全库兜底阈值（品类未知时）
 USD_CNY_RATE = 7.2
 PRICE_PREMIUM_USD = 100.0
 PRICE_MASS_USD = 80.0
 PRICE_PREMIUM_CNY = PRICE_PREMIUM_USD * USD_CNY_RATE  # 720
 PRICE_MASS_CNY = PRICE_MASS_USD * USD_CNY_RATE  # 576
+# 分品类人民币档：低于 mass_max → 普通；不低于 premium_min → 精选；中间手选
+# 校准：各品类 mass 的 p90 与 premium 的 p10（美元×7.2，取整到十元）
+CATEGORY_PRICE_BANDS_CNY: dict[str, tuple[float, float]] = {
+    "t_shirt": (340.0, 780.0),
+    "lingerie": (420.0, 770.0),
+    "accessories": (480.0, 750.0),
+    "activewear": (560.0, 750.0),
+    "trousers": (600.0, 750.0),
+    "jeans": (650.0, 750.0),
+    "knitwear": (670.0, 760.0),
+    "dress": (690.0, 760.0),
+    "shoes": (690.0, 760.0),
+    "jacket": (710.0, 800.0),
+}
+
+
+def price_bands_cny(category: str | None) -> tuple[float, float]:
+    """返回 (普通档上限, 精选档下限)，人民币。"""
+    if category and str(category) in CATEGORY_PRICE_BANDS_CNY:
+        return CATEGORY_PRICE_BANDS_CNY[str(category)]
+    return (PRICE_MASS_CNY, PRICE_PREMIUM_CNY)
 # 系列/货号场景 → 属性代理（非该系列专属退货率）
 SERIES_LEXICON: dict[str, dict[str, Any]] = {
     "define": {
@@ -296,20 +317,32 @@ def _match_brand_alias(
 
 
 def premium_from_price(
-    price: float | None, *, currency: str = "CNY"
+    price: float | None,
+    *,
+    currency: str = "CNY",
+    category: str | None = None,
 ) -> dict[str, Any]:
     """
     用标价代理档次（与表内 is_premium 校准）。
-    默认按人民币输入；内部换算到美元阈值（≥$100 精选；<$80 普通）。
+    默认人民币；阈值按品类区分（T恤/内衣更低，外套更高）。
     """
+    empty = {
+        "is_premium": None,
+        "note": "",
+        "band": None,
+        "price_cny": None,
+        "mass_max_cny": None,
+        "premium_min_cny": None,
+        "category": category,
+    }
     if price is None:
-        return {"is_premium": None, "note": "", "band": None, "price_cny": None}
+        return empty
     try:
         p_in = float(price)
     except (TypeError, ValueError):
-        return {"is_premium": None, "note": "", "band": None, "price_cny": None}
+        return empty
     if p_in <= 0 or pd.isna(p_in):
-        return {"is_premium": None, "note": "", "band": None, "price_cny": None}
+        return empty
 
     cur = (currency or "CNY").upper()
     if cur == "USD":
@@ -319,35 +352,42 @@ def premium_from_price(
         p_cny = p_in
         p_usd = p_in / USD_CNY_RATE
 
-    if p_usd >= PRICE_PREMIUM_USD:
+    mass_max, prem_min = price_bands_cny(category)
+    cat_cn = CATEGORY_CN.get(str(category), str(category)) if category else "全库"
+    base = {
+        "price_cny": p_cny,
+        "price_usd": p_usd,
+        "mass_max_cny": mass_max,
+        "premium_min_cny": prem_min,
+        "category": category,
+    }
+
+    if p_cny >= prem_min:
         return {
+            **base,
             "is_premium": 1,
             "band": "high",
-            "price_cny": p_cny,
-            "price_usd": p_usd,
             "note": (
-                f"标价约 ¥{p_cny:.0f} ≥¥{PRICE_PREMIUM_CNY:.0f} → 按精选档代理"
-                "（按表内美元价换算校准，非品牌专属）"
+                f"「{cat_cn}」标价约 ¥{p_cny:.0f} ≥¥{prem_min:.0f} → 按精选档代理"
+                "（本品类价带校准，非品牌专属）"
             ),
         }
-    if p_usd < PRICE_MASS_USD:
+    if p_cny < mass_max:
         return {
+            **base,
             "is_premium": 0,
             "band": "low",
-            "price_cny": p_cny,
-            "price_usd": p_usd,
             "note": (
-                f"标价约 ¥{p_cny:.0f} <¥{PRICE_MASS_CNY:.0f} → 按普通档代理"
-                "（按表内美元价换算校准，非品牌专属）"
+                f"「{cat_cn}」标价约 ¥{p_cny:.0f} <¥{mass_max:.0f} → 按普通档代理"
+                "（本品类价带校准，非品牌专属）"
             ),
         }
     return {
+        **base,
         "is_premium": None,
         "band": "mid",
-        "price_cny": p_cny,
-        "price_usd": p_usd,
         "note": (
-            f"标价约 ¥{p_cny:.0f} 落在 ¥{PRICE_MASS_CNY:.0f}–¥{PRICE_PREMIUM_CNY:.0f} "
+            f"「{cat_cn}」标价约 ¥{p_cny:.0f} 落在 ¥{mass_max:.0f}–¥{prem_min:.0f} "
             "中间带，请手动选档或结合品牌/材质。"
         ),
     }

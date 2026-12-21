@@ -64,6 +64,7 @@ LENGTH_CN = _prompt_evidence.LENGTH_CN
 CONCERN_OPTIONS = _prompt_evidence.CONCERN_OPTIONS
 PRICE_PREMIUM_CNY = _prompt_evidence.PRICE_PREMIUM_CNY
 PRICE_MASS_CNY = _prompt_evidence.PRICE_MASS_CNY
+price_bands_cny = _prompt_evidence.price_bands_cny
 
 _rees46 = _load_local("rees46_funnel")
 rees46_funnel_csv_available = _rees46.funnel_csv_available
@@ -528,8 +529,7 @@ with tab_avoidance:
             format_func=_prem_label,
             key="ai_premium",
             help=(
-                "无品牌字段时可用品牌代理；也可下方填人民币标价："
-                f"约 ≥¥{PRICE_PREMIUM_CNY:.0f} 精选、<¥{PRICE_MASS_CNY:.0f} 普通。"
+                "无品牌字段时可用品牌代理；也可下方按「当前 AI 品类」人民币价带分档。"
             ),
         )
     with c_len:
@@ -541,21 +541,27 @@ with tab_avoidance:
             help="表里没有衣长字段；长短只进入避雷核对提示。",
         )
 
+    _mass_max_cny, _prem_min_cny = price_bands_cny(ai_category)
     price_cny = st.number_input(
-        "商品标价（人民币，可选 · 按价格分档）",
+        "商品标价（人民币，可选 · 按品类价带分档）",
         min_value=0.0,
         max_value=20000.0,
         step=10.0,
         key="ai_price_cny",
         help=(
-            f"按人民币填写。约 ≥¥{PRICE_PREMIUM_CNY:.0f} 对应精选档，"
-            f"<¥{PRICE_MASS_CNY:.0f} 对应普通档（由表内美元价换算）。"
-            "未选手动档次时自动代理；中间带需手选。"
+            f"当前品类「{ai_category_cn}」：约 <¥{_mass_max_cny:.0f} 普通，"
+            f"≥¥{_prem_min_cny:.0f} 精选；中间带需手选。"
+            "不同品类阈值不同（如 T 恤低于外套）。"
         ),
+    )
+    st.caption(
+        f"「{ai_category_cn}」价带：普通 <¥{_mass_max_cny:.0f}，"
+        f"精选 ≥¥{_prem_min_cny:.0f}（本品类校准）。"
     )
     _price_info = premium_from_price(
         float(price_cny) if price_cny and price_cny > 0 else None,
         currency="CNY",
+        category=ai_category,
     )
     # 档次优先级：手动选择 > 品牌/备注解析 > 标价代理
     _is_prem: int | None
