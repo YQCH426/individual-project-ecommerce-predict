@@ -80,6 +80,32 @@ CATEGORY_CN = {
     "lingerie": "内衣",
 }
 
+# 备注里的细类词 → category 码（长词/特殊词优先；不把品牌名当成品类）
+CATEGORY_INFER_PATTERNS: list[tuple[str, tuple[str, ...]]] = [
+    (
+        "lingerie",
+        ("内衣", "文胸", "胸罩", "内裤", "塑身衣", "lingerie", "bra", "panties"),
+    ),
+    ("dress", ("连衣裙", "半身裙", "裙装", "dress", "skirt")),
+    ("jeans", ("牛仔裤", "jeans", "denim jeans")),
+    ("trousers", ("西裤", "休闲裤", "阔腿裤", "裤装", "trousers", "pants")),
+    ("t_shirt", ("t恤", "T恤", "短袖衫", "t-shirt", "tshirt", "tee")),
+    (
+        "shoes",
+        ("运动鞋", "皮鞋", "靴子", "凉鞋", "鞋靴", "shoes", "sneakers", "boots"),
+    ),
+    (
+        "activewear",
+        ("运动服", "瑜伽服", "健身衣", "运动裤", "activewear", "leggings"),
+    ),
+    (
+        "knitwear",
+        ("针织衫", "毛衣", "开衫", "羊毛衫", "knitwear", "cardigan", "sweater"),
+    ),
+    ("jacket", ("外套", "夹克", "大衣", "风衣", "jacket", "coat")),
+    ("accessories", ("配饰", "围巾", "帽子", "腰带", "accessories", "scarf")),
+]
+
 # ---------- 商品细分（面料 / 版型 / 精选档；长短仅用户陈述） ----------
 FABRIC_CN = {
     "cotton": "棉",
@@ -164,6 +190,8 @@ MASS_BRAND_KEYWORDS = (
     "gap",
     "old navy",
     "forever 21",
+    "全棉时代",
+    "purcotton",
     "淘宝店",
     "平价",
     "快时尚",
@@ -276,11 +304,25 @@ def _kw_hit(raw: str, low: str, kw: str) -> bool:
     return kw in raw
 
 
+def infer_category_from_text(text: str | None) -> str | None:
+    """从备注推断服装细类码；无法判断则返回 None（不猜全库）。"""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    low = raw.lower()
+    for code, keys in CATEGORY_INFER_PATTERNS:
+        # 按关键词长度降序，减少短词误伤
+        for kw in sorted(keys, key=len, reverse=True):
+            if _kw_hit(raw, low, kw):
+                return code
+    return None
+
+
 def parse_product_query(text: str | None) -> dict[str, Any]:
     """
     从用户商品描述里解析可对照字段。
     返回 fabric / fit_type / is_premium / length_hint / brand_mention /
-    series_mention / scenario_tips / notes。
+    series_mention / inferred_category / scenario_tips / notes。
     """
     raw = (text or "").strip()
     low = raw.lower()
@@ -291,12 +333,21 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
         "length_hint": None,
         "brand_mention": None,
         "series_mention": None,
+        "inferred_category": None,
         "scenario_tips": [],
         "notes": [],
         "raw_query": raw,
     }
     if not raw:
         return out
+
+    # 细类推断（与页顶/AI 品类对照用；不自动改键）
+    inferred = infer_category_from_text(raw)
+    if inferred:
+        out["inferred_category"] = inferred
+        out["notes"].append(
+            f"备注推断细类→{CATEGORY_CN.get(inferred, inferred)}（`{inferred}`）"
+        )
 
     # 系列场景（先于通用版型词，便于 Define→slim）
     series_hit = None
@@ -324,7 +375,7 @@ def parse_product_query(text: str | None) -> dict[str, Any]:
                 out["length_hint"] = meta["length_hint"]
             break
 
-    # 面料（长词优先）
+    # 面料（长词优先）；「全棉时代」品牌名里的全棉仍可作棉质代理
     fabric_patterns: list[tuple[str, tuple[str, ...]]] = [
         ("cotton_stretch", ("弹力棉", "莱卡", "cotton stretch", "棉氨", "带弹力的棉")),
         ("polyester", ("聚酯", "涤纶", "polyester", "化纤")),
@@ -418,6 +469,39 @@ def concern_tips_for(keys: list[str] | None) -> list[str]:
         if tip:
             tips.append(f"{CONCERN_OPTIONS.get(str(k), k)}：{tip}")
     return tips
+
+
+def category_note_conflict(
+    current_category: str | None, inferred_category: str | None
+) -> dict[str, Any]:
+    """页顶/AI 品类与备注推断细类是否冲突。"""
+    cur = str(current_category or "").strip() or None
+    inf = str(inferred_category or "").strip() or None
+    if not inf:
+        return {
+            "conflict": False,
+            "current": cur,
+            "inferred": None,
+            "message": "",
+        }
+    if cur and cur == inf:
+        return {
+            "conflict": False,
+            "current": cur,
+            "inferred": inf,
+            "message": "",
+        }
+    cur_cn = CATEGORY_CN.get(cur or "", cur or "（未选）")
+    inf_cn = CATEGORY_CN.get(inf, inf)
+    return {
+        "conflict": True,
+        "current": cur,
+        "inferred": inf,
+        "message": (
+            f"备注更像【{inf_cn}】，当前 AI 品类却是【{cur_cn}】。"
+            f"下列数字默认按【{cur_cn}】计算——可一键改用【{inf_cn}】数据。"
+        ),
+    }
 
 
 def coverage_status(attrs: dict[str, Any] | None, attr_ev: dict[str, Any] | None) -> dict[str, Any]:

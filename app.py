@@ -54,6 +54,8 @@ format_structured_prompt = _prompt_evidence.format_structured_prompt
 resolve_advice_payload = _prompt_evidence.resolve_advice_payload
 parse_product_query = _prompt_evidence.parse_product_query
 build_layered_readout = _prompt_evidence.build_layered_readout
+category_note_conflict = _prompt_evidence.category_note_conflict
+infer_category_from_text = _prompt_evidence.infer_category_from_text
 CATEGORY_BUYER_HINTS = _prompt_evidence.CATEGORY_BUYER_HINTS
 FABRIC_CN = _prompt_evidence.FABRIC_CN
 FIT_CN = _prompt_evidence.FIT_CN
@@ -413,20 +415,38 @@ with tab_avoidance:
     # ---------- AI：结构化属性为主 → 其他人为什么退货 + 避雷要点 ----------
     st.subheader("AI 生成避雷建议")
     st.markdown(
-        f"按**品类 + 属性**避雷（不是全网品牌百科）。当前品类：**{category_cn}**。\n\n"
-        "请先勾选下方属性；可选填备注（品牌/系列会映射到档次或版型代理）。"
+        "按**品类 + 属性**避雷（不是全网品牌百科）。"
+        "AI 品类默认同步上方「我想买」，可单独改；备注若写出别的细类会提示冲突。\n\n"
         "系统分层给出：**①品类基线 · ②属性切片 · ③表外清单**。"
     )
 
+    # AI 区独立品类：页顶品类变化时同步；用户手动改过后仍可被「一键切换」覆盖
+    if fashion_categories:
+        if "ai_advice_category" not in st.session_state:
+            st.session_state.ai_advice_category = category
+        if st.session_state.get("ai_cat_synced_from") != category:
+            st.session_state.ai_cat_synced_from = category
+            st.session_state.ai_advice_category = category
+        ai_category = st.selectbox(
+            "本条 AI 建议使用的品类",
+            fashion_categories,
+            format_func=category_label,
+            key="ai_advice_category",
+            help="默认同步上方「我想买」；与词云区可分开，避免改 AI 品类误动整页结论。",
+        )
+    else:
+        ai_category = category
+    ai_category_cn = category_label(ai_category) if ai_category else category_cn
+
     with st.expander(
-        "可选备注（品牌 / 系列 / 货号，非必填）",
-        expanded=False,
+        "可选备注（品牌 / 系列 / 细类词，非必填）",
+        expanded=bool((st.session_state.get("ai_product_query") or "").strip()),
     ):
         st.text_input(
-            "备注商品名（可解析到属性）",
+            "备注商品名（可解析到细类与属性）",
             key="ai_product_query",
-            placeholder="例如：Lululemon define短款 / 拉夫劳伦羊毛针织衫",
-            help="主表无品牌字段；能识别的品牌/系列只作精选档或版型代理。",
+            placeholder="例如：全棉时代内衣 / Lululemon define短款",
+            help="写出「内衣」等细类词可推断品类；品牌只作档次代理，不当成品类。",
         )
     _pq = (st.session_state.get("ai_product_query") or "").strip()
     _parsed = parse_product_query(_pq)
@@ -441,7 +461,27 @@ with tab_avoidance:
         if _parsed.get("length_hint"):
             st.session_state.ai_length = _parsed["length_hint"]
 
-    st.markdown("**第一步：勾选可统计属性（主路径）**")
+    _inferred_cat = _parsed.get("inferred_category")
+    _cat_conflict = category_note_conflict(ai_category, _inferred_cat)
+    if _cat_conflict.get("conflict"):
+        st.warning(_cat_conflict["message"])
+        _inf = _cat_conflict.get("inferred")
+        _inf_cn = category_label(str(_inf)) if _inf else ""
+        if _inf and st.button(
+            f"改用「{_inf_cn}」数据生成",
+            key="ai_switch_inferred_category",
+            type="primary",
+        ):
+            st.session_state.ai_advice_category = _inf
+            # 避免立刻被页顶同步刷回：标记已按备注对齐
+            st.session_state.ai_cat_synced_from = category
+            st.rerun()
+    elif _inferred_cat and _inferred_cat == ai_category:
+        st.caption(
+            f"备注与 AI 品类一致：{ai_category_cn}（`{ai_category}`）。"
+        )
+
+    st.markdown("**勾选可统计属性（主路径）**")
     c_fab, c_fit, c_prem, c_len = st.columns(4)
     _fab_opts = [""] + sorted(FABRIC_CN.keys())
     _fit_opts = [""] + sorted(FIT_CN.keys())
@@ -509,18 +549,26 @@ with tab_avoidance:
         "length_hint": len_sel or None,
         "brand_mention": _parsed.get("brand_mention"),
         "series_mention": _parsed.get("series_mention"),
+        "inferred_category": _inferred_cat,
         "scenario_tips": list(_parsed.get("scenario_tips") or []),
         "concerns": list(concern_keys or []),
         "raw_query": _pq,
         "notes": list(_parsed.get("notes") or []),
     }
+    # 证据锚定 AI 品类（可与页顶词云品类不同）
     advice_evidence = build_structured_evidence(
-        category, product_query=_pq, attrs=_attrs
+        ai_category, product_query=_pq, attrs=_attrs
     )
     attr_ev = advice_evidence.get("attribute_evidence") or {}
     layered = build_layered_readout(advice_evidence)
     cov = layered.get("coverage") or {}
 
+    st.caption(f"本条建议数字锚定：**{ai_category_cn}**（`{ai_category}`）。")
+    if _cat_conflict.get("conflict"):
+        st.caption(
+            "品类冲突未切换前，生成结果仍按当前 AI 品类；"
+            "请先点上方按钮或手动改「本条 AI 建议使用的品类」。"
+        )
     if cov.get("warn"):
         st.warning(cov["warn"])
     elif attr_ev.get("notes"):
@@ -532,11 +580,20 @@ with tab_avoidance:
         )
 
     evidence_df = evidence_to_display_rows(advice_evidence)
+    ai_cat_ev = advice_evidence.get("category_evidence") or {}
     prompt = format_structured_prompt(advice_evidence)
+    _conflict_line = ""
+    if _cat_conflict.get("conflict"):
+        _conflict_line = (
+            f"【品类冲突未切换】备注推断 `{_inferred_cat}`，"
+            f"但本条仍锚定 `{ai_category}`；正文必须写明当前用的是"
+            f"「{ai_category_cn}」数字，不要假装已是推断细类。\n"
+        )
     prompt = (
         f"【用户备注商品】{_pq or '（未填备注，仅属性选择）'}\n"
-        f"品类锚定：{category_cn}（`{category}`）。\n"
-        "请分层回答：①本品类基线；②有则引用属性切片；"
+        f"品类锚定（本条 AI）：{ai_category_cn}（`{ai_category}`）。\n"
+        + _conflict_line
+        + "请分层回答：①本品类基线；②有则引用属性切片；"
         "③品牌/系列/长短无专属统计时只给核对清单并明确声明。\n"
         "输出买家能懂的两块：（1）其他人为什么退货；"
         "（2）避雷要点（可执行核对）。\n"
@@ -548,12 +605,12 @@ with tab_avoidance:
 
     with st.expander("数字对照（三层：基线 / 切片 / 表外清单）", expanded=True):
         l1 = layered.get("layer1") or {}
-        st.markdown(f"**{l1.get('title', '① 本品类基线')}**")
-        if cat_ev:
+        st.markdown(f"**{l1.get('title', '① 本品类基线')}**（{ai_category_cn}）")
+        if ai_cat_ev:
             st.markdown(
-                f"- {l1.get('plain') or cat_ev.get('vs_overall_plain') or '—'}\n"
+                f"- {l1.get('plain') or ai_cat_ev.get('vs_overall_plain') or '—'}\n"
                 f"- 退货里约 "
-                f"**{float(l1.get('gap_share') or cat_ev.get('gap_share_among_returns') or 0):.0%}**"
+                f"**{float(l1.get('gap_share') or ai_cat_ev.get('gap_share_among_returns') or 0):.0%}**"
                 " 是「到手和买之前想的不一样」。\n"
                 f"- Top 原因：{l1.get('top_return_reasons') or '—'}"
             )
