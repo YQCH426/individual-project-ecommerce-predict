@@ -52,7 +52,11 @@ describe_vs_overall = _prompt_evidence.describe_vs_overall
 evidence_to_display_rows = _prompt_evidence.evidence_to_display_rows
 format_structured_prompt = _prompt_evidence.format_structured_prompt
 resolve_advice_payload = _prompt_evidence.resolve_advice_payload
+parse_product_query = _prompt_evidence.parse_product_query
 CATEGORY_BUYER_HINTS = _prompt_evidence.CATEGORY_BUYER_HINTS
+FABRIC_CN = _prompt_evidence.FABRIC_CN
+FIT_CN = _prompt_evidence.FIT_CN
+LENGTH_CN = _prompt_evidence.LENGTH_CN
 
 _rees46 = _load_local("rees46_funnel")
 rees46_funnel_csv_available = _rees46.funnel_csv_available
@@ -407,26 +411,113 @@ with tab_avoidance:
     # ---------- AI：用户提出要买的商品 → 其他人为什么退货 + 避雷要点 ----------
     st.subheader("AI 生成避雷建议")
     st.markdown(
-        f"当前品类：**{category_cn}**。你可再写具体想买的商品；"
-        "系统会给出：**其他人为什么退货**、**避雷要点**。"
+        f"当前品类：**{category_cn}**。写清商品后，可再选**材质 / 版型 / 品牌档次 / 长短**；"
+        "系统按细分切片给：**其他人为什么退货**、**避雷要点**。"
     )
     product_query = st.text_input(
         "我想买的商品（可写具体一点）",
         value=category_cn if category else "",
         key="ai_product_query",
-        placeholder="例如：夏季碎花连衣裙 / 厚底运动鞋",
-        help="会结合上方所选品类的退货证据生成建议；写得越具体，避雷要点越贴近。",
+        placeholder="例如：拉夫劳伦羊毛针织衫 / 亚麻宽松长款连衣裙",
+        help="会解析材质、版型、品牌档次等；也可在下方手动选择。",
     )
-
-    evidence_df = evidence_to_display_rows(evidence)
-    prompt = format_structured_prompt(evidence)
     _pq = (product_query or "").strip()
+    _parsed = parse_product_query(_pq)
+    # 商品描述变化时，用解析结果刷新下拉（用户之后仍可手改）
+    if st.session_state.get("ai_query_synced") != _pq:
+        st.session_state.ai_query_synced = _pq
+        st.session_state.ai_fabric = _parsed.get("fabric") or ""
+        st.session_state.ai_fit = _parsed.get("fit_type") or ""
+        st.session_state.ai_premium = (
+            str(int(_parsed["is_premium"]))
+            if _parsed.get("is_premium") is not None
+            else ""
+        )
+        st.session_state.ai_length = _parsed.get("length_hint") or ""
+
+    c_fab, c_fit, c_prem, c_len = st.columns(4)
+    _fab_opts = [""] + sorted(FABRIC_CN.keys())
+    _fit_opts = [""] + sorted(FIT_CN.keys())
+    _prem_opts = ["", "1", "0"]
+    _len_opts = [""] + sorted(LENGTH_CN.keys())
+
+    def _fab_label(code: str) -> str:
+        return "自动/不限" if not code else FABRIC_CN.get(code, code)
+
+    def _fit_label(code: str) -> str:
+        return "自动/不限" if not code else FIT_CN.get(code, code)
+
+    def _prem_label(code: str) -> str:
+        return {
+            "": "自动/不限",
+            "1": "精选/高价档（大牌代理）",
+            "0": "普通价位档",
+        }.get(code, code)
+
+    def _len_label(code: str) -> str:
+        return "不限（无数据字段）" if not code else LENGTH_CN.get(code, code)
+
+    with c_fab:
+        fabric_sel = st.selectbox(
+            "材质",
+            _fab_opts,
+            format_func=_fab_label,
+            key="ai_fabric",
+        )
+    with c_fit:
+        fit_sel = st.selectbox(
+            "版型",
+            _fit_opts,
+            format_func=_fit_label,
+            key="ai_fit",
+        )
+    with c_prem:
+        prem_sel = st.selectbox(
+            "品牌档次",
+            _prem_opts,
+            format_func=_prem_label,
+            key="ai_premium",
+            help="数据无品牌名；大牌按精选档对照，不是该品牌专属退货率。",
+        )
+    with c_len:
+        len_sel = st.selectbox(
+            "长短",
+            _len_opts,
+            format_func=_len_label,
+            key="ai_length",
+            help="表里没有衣长字段；长短只进入避雷核对提示。",
+        )
+
+    # 下拉即最终细分（描述变化时已同步进 session_state）
+    _attrs = {
+        "fabric": fabric_sel or None,
+        "fit_type": fit_sel or None,
+        "is_premium": int(prem_sel) if prem_sel != "" else None,
+        "length_hint": len_sel or None,
+        "brand_mention": _parsed.get("brand_mention"),
+        "raw_query": _pq,
+        "notes": list(_parsed.get("notes") or []),
+    }
+    advice_evidence = build_structured_evidence(
+        category, product_query=_pq, attrs=_attrs
+    )
+    attr_ev = advice_evidence.get("attribute_evidence") or {}
+    if attr_ev.get("notes"):
+        st.caption("已识别：" + "；".join(attr_ev["notes"][:4]))
+    elif _pq:
+        st.caption(
+            "尚未识别到材质/版型/档次——可在上方下拉补充，否则建议仍偏大类。"
+        )
+
+    evidence_df = evidence_to_display_rows(advice_evidence)
+    prompt = format_structured_prompt(advice_evidence)
     if _pq:
         prompt = (
             f"【用户提出要购买的商品】{_pq}\n"
             f"品类锚定：{category_cn}（`{category}`）。\n"
             "请针对这件商品给出建议，输出时用买家能懂的话回答两块："
             "（1）其他人为什么退货；（2）避雷要点（可执行核对动作）。\n"
+            "有细分切片时必须引用切片数字，禁止只复述大类退货率。\n"
             "仍必须遵守下方 JSON 字段名；"
             "把「其他人为什么退货」写进 post_purchase_disconfirmation，"
             "把「避雷要点」写进 suggestion（3条）与 pre_purchase_risk。\n\n"
@@ -446,7 +537,21 @@ with tab_avoidance:
             )
         else:
             st.caption("暂无品类汇总，请确认 fashion CSV / category_level_summary 已加载。")
-        beh = evidence.get("behavior_macro_risk") or {}
+        usable = [s for s in (attr_ev.get("slices") or []) if s.get("usable")]
+        if usable:
+            st.markdown("**按你选的细分：**")
+            for sl in usable:
+                st.markdown(
+                    f"- {sl.get('label')}：{sl.get('vs_category_plain') or '—'}"
+                    + (
+                        f"；Top {sl.get('top_return_reasons')}"
+                        if sl.get("top_return_reasons")
+                        else ""
+                    )
+                )
+        if attr_ev.get("length_tip"):
+            st.caption("长短核对（无专属退货率）：" + str(attr_ev["length_tip"]))
+        beh = advice_evidence.get("behavior_macro_risk") or {}
         if beh.get("available"):
             abandon = beh.get("cart_abandon_rate")
             st.caption(
@@ -524,7 +629,7 @@ with tab_avoidance:
                     "used_fallback": True,
                     "fallback_mode": "hard_template",
                     "problems": ["无 API Key，使用失败回退模板"],
-                    "data": build_fallback_advice_json(evidence),
+                    "data": build_fallback_advice_json(advice_evidence),
                     "raw_preview": "",
                 }
                 _render_advice_result(result, "避雷建议（规则模板）")
@@ -558,7 +663,7 @@ with tab_avoidance:
                         else:
                             raise
 
-                    result = resolve_advice_payload(raw, evidence)
+                    result = resolve_advice_payload(raw, advice_evidence)
                     title = (
                         "AI 建议"
                         if result.get("ok")
@@ -567,7 +672,7 @@ with tab_avoidance:
                     _render_advice_result(result, title)
                 except Exception as e:
                     st.error(f"调用 AI 接口失败：{e}")
-                    result = resolve_advice_payload(None, evidence)
+                    result = resolve_advice_payload(None, advice_evidence)
                     result["problems"] = [f"接口异常: {e}"] + list(
                         result.get("problems") or []
                     )
