@@ -36,7 +36,7 @@
 
 ## 条件允许时的人工 / 测试集
 
-- 人工满意度尚未采集：`llm_advice_human_rubric.csv` 分数列为空，不计入通过条件；
+- 人工满意度已采集：整站体验问卷 `user_eval_responses.csv` 6 份，汇总见 `user_eval_summary.md`，不计入 AI 自动验收通过条件；
 - 测试集标签尚未采集：`llm_advice_testset_labels.csv` 无真实人工标签，不计入通过条件。
 
 ## 复现

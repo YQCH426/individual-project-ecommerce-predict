@@ -29,7 +29,7 @@
 | C06 | trousers | 1.00 | 1.00 | Y | — |
 | C07 | trousers | 1.00 | 1.00 | Y | — |
 
-## 人工 / 测试集（可选）
+## 人工 / 测试集
 
-- 满意度表：`llm_advice_human_rubric.csv` **尚未采集**（分数列为空），不计入通过条件
+- 满意度表：`user_eval_responses.csv` 已采集 6 份整站体验问卷，汇总见 `user_eval_summary.md`，不计入 AI 自动验收通过条件
 - 标签对比：`llm_advice_testset_labels.csv` **尚未采集**真实人工标签，不计入通过条件

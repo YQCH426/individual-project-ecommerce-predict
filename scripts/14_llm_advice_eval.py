@@ -5,7 +5,7 @@ AI 避雷输出评估：响应延迟、格式成功率、建议×理论规则一
   1. latency_ms — 单次 resolve /（可选）API 调用耗时
   2. format_success — resolve_advice_payload.ok（未回退硬模板且形状正确）
   3. theory_consistency — 事前/事后措辞、禁用「品类专属弃单」、建议可执行词、evidence_used
-  4. （条件允许）人工满意度表 / 测试集标签对比
+  4. 人工满意度用已采集的整站体验问卷；测试集标签仍为可选
 
 模式：
   - 默认 offline：用回退模板 + 合成畸形输出测格式链路（不耗 API）
@@ -44,7 +44,8 @@ from prompt_evidence import (
 
 OUT = ROOT / "outputs" / "tables"
 CASES_CSV = OUT / "llm_advice_eval_cases.csv"
-RUBRIC_CSV = OUT / "llm_advice_human_rubric.csv"
+USER_EVAL_CSV = OUT / "user_eval_responses.csv"
+USER_EVAL_SUMMARY = OUT / "user_eval_summary.md"
 LABELS_CSV = OUT / "llm_advice_testset_labels.csv"
 
 # 理论规则关键词（S-O-R 事前 / ECT 事后）
@@ -715,7 +716,7 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
                 if n
                 else None
             ),
-            "human_rubric_path": RUBRIC_CSV.name if RUBRIC_CSV.exists() else "",
+            "human_eval_path": USER_EVAL_CSV.name if USER_EVAL_CSV.exists() else "",
             "testset_labels_path": LABELS_CSV.name if LABELS_CSV.exists() else "",
             "testset_compared": False,
         }
@@ -734,27 +735,6 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
                 float(label_cmp["theory_match"].dropna().mean()), 4
             )
 
-    # 人工表：若不存在则写出空壳
-    if not RUBRIC_CSV.exists():
-        pd.DataFrame(
-            [
-                {
-                    "case_id": r["case_id"],
-                    "category": r["category"],
-                    "rater_id": "",
-                    "score_pre_clear_1to5": "",
-                    "score_post_clear_1to5": "",
-                    "score_suggestion_useful_1to5": "",
-                    "score_evidence_faithful_1to5": "",
-                    "score_overall_1to5": "",
-                    "agree_with_theory_yes_no": "",
-                    "comments": "",
-                }
-                for r in run_rows
-                if not str(r["case_id"]).startswith("C0") or r["mode"] != "synthetic"
-            ]
-        ).to_csv(RUBRIC_CSV, index=False)
-
     # 标签模板
     if not LABELS_CSV.exists():
         pd.DataFrame(
@@ -770,21 +750,20 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
 
     # 报告
     human_filled = False
-    if RUBRIC_CSV.exists():
-        _rubric = pd.read_csv(RUBRIC_CSV)
-        score_cols = [c for c in _rubric.columns if str(c).startswith("score_")]
+    human_n = 0
+    if USER_EVAL_CSV.exists():
+        _survey = pd.read_csv(USER_EVAL_CSV)
+        score_cols = [c for c in ("q1", "q2", "q5") if c in _survey.columns]
         if score_cols:
             human_filled = bool(
-                _rubric[score_cols].apply(pd.to_numeric, errors="coerce").notna().any().any()
+                _survey[score_cols].apply(pd.to_numeric, errors="coerce").notna().any().any()
             )
+            human_n = int(len(_survey))
     human_note = (
-        f"人工满意度已采集：`{RUBRIC_CSV.name}`。"
+        f"人工满意度已采集：整站体验问卷 `{USER_EVAL_CSV.name}` {human_n} 份，"
+        f"汇总见 `{USER_EVAL_SUMMARY.name}`。不计入 AI 自动验收通过条件。"
         if human_filled
-        else (
-            f"人工满意度尚未采集：`{RUBRIC_CSV.name}` 分数列为空，不计入通过条件。"
-            if RUBRIC_CSV.exists()
-            else "人工表未创建；未采集人工分不计入通过条件。"
-        )
+        else "人工满意度尚未采集：整站体验问卷为空，不计入通过条件。"
     )
     label_note = (
         f"测试集对比已运行 → `llm_advice_eval_label_compare.csv`。"
@@ -911,12 +890,13 @@ python scripts/14_llm_advice_eval.py --live    # 有 DEEPSEEK_API_KEY 时
         )
     acc_lines += [
         "",
-        "## 人工 / 测试集（可选）",
+        "## 人工 / 测试集",
         "",
         (
-            f"- 满意度表：`{RUBRIC_CSV.name}` 已采集"
+            f"- 满意度表：`{USER_EVAL_CSV.name}` 已采集 {human_n} 份整站体验问卷，"
+            f"汇总见 `{USER_EVAL_SUMMARY.name}`，不计入 AI 自动验收通过条件"
             if human_filled
-            else f"- 满意度表：`{RUBRIC_CSV.name}` 尚未采集（分数列为空），不计入通过条件"
+            else "- 满意度表：整站体验问卷尚未采集，不计入通过条件"
         ),
         (
             f"- 标签对比：`{LABELS_CSV.name}` 已用真实标签对比"

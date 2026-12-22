@@ -2,7 +2,7 @@
 
 > 验收链条：**理论模型 → 假设 → 数据变量 → 评估指标**  
 > 配套实证：`scripts/01_return_theory_eval.py`、`scripts/02_test_hypotheses.py`  
-> 事前用户级漏斗验收：`scripts/13_user_funnel_acceptance.py` → `user_level_funnel_acceptance.md`  
+> 事前用户级漏斗：`outputs/tables/user_level_conversion_stats.csv`（主口径弃单 52.1%）  
 > 明细表目录：`outputs/tables/`
 
 ---
@@ -155,5 +155,5 @@
 | `outputs/tables/construct_importance_summary.csv` | 构念/时点重要性份额 |
 | `outputs/tables/risk_threshold_calibration.csv` | F1 最优阈值与分档 |
 | `outputs/tables/theory_tech_upgrade_acceptance.md` | 升级验收总评 |
-| `outputs/tables/dual_stage_model_summary.md` | 双阶段评估摘要 |
+| `outputs/tables/user_level_conversion_stats.csv` | 用户级弃单主口径 |
 | `outputs/tables/stage1_*.csv` / `stage2_*.csv` | 分阶段描述性结果 |

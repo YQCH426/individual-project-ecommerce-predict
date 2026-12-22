@@ -106,7 +106,7 @@ python -m streamlit run app.py
 公网演示页：  
 https://individual-project-ecommerce-predict-uhlggfhgzqqcvttpnlsemu.streamlit.app/  
 部署说明见 [`STREAMLIT_DEPLOY.md`](STREAMLIT_DEPLOY.md)。  
-用户体验问卷 6 份见 [`outputs/tables/user_eval_summary.md`](outputs/tables/user_eval_summary.md)。用例级人工满意度和测试集标签尚未采集。
+人工满意度用已采集的整站体验问卷 6 份，见 [`outputs/tables/user_eval_summary.md`](outputs/tables/user_eval_summary.md)。测试集标签尚未采集。
 
 ## 数据文件说明
 
