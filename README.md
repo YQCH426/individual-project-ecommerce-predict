@@ -103,7 +103,9 @@ DEEPSEEK_API_KEY = "你的密钥"
 python -m streamlit run app.py
 ```
 
-公网部署见 [`STREAMLIT_DEPLOY.md`](STREAMLIT_DEPLOY.md)。  
+公网演示页：  
+https://individual-project-ecommerce-predict-uhlggfhgzqqcvttpnlsemu.streamlit.app/  
+部署说明见 [`STREAMLIT_DEPLOY.md`](STREAMLIT_DEPLOY.md)。  
 用户体验问卷 6 份见 [`outputs/tables/user_eval_summary.md`](outputs/tables/user_eval_summary.md)。用例级人工满意度和测试集标签尚未采集。
 
 ## 数据文件说明
@@ -126,7 +128,7 @@ individual-project-ecommerce-predict/
 ├── fashion_returns_master.csv / data_dictionary.csv
 ├── scripts/                    # 离线验收与建表
 ├── outputs/tables/             # 指标、provenance、附录
-├── outputs/models/             # 本地 RF 缓存（gitignore）
+├── outputs/models/             # 默认路径 joblib 入库；其它缓存 gitignore
 ├── tests/                      # 关键单测
 ├── requirements.txt
 ├── STREAMLIT_DEPLOY.md

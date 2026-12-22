@@ -61,6 +61,7 @@ category_note_conflict = _prompt_evidence.category_note_conflict
 infer_category_from_text = _prompt_evidence.infer_category_from_text
 premium_from_price = _prompt_evidence.premium_from_price
 CATEGORY_BUYER_HINTS = _prompt_evidence.CATEGORY_BUYER_HINTS
+CATEGORY_CHECKLISTS = _prompt_evidence.CATEGORY_CHECKLISTS
 FABRIC_CN = _prompt_evidence.FABRIC_CN
 FIT_CN = _prompt_evidence.FIT_CN
 LENGTH_CN = _prompt_evidence.LENGTH_CN
@@ -247,9 +248,18 @@ st.markdown(
   margin: 0;
   max-width: 48rem;
 }
+[data-testid="stMetricValue"] { overflow-wrap: anywhere; }
+[data-testid="stImage"] img,
+[data-testid="stPyplot"] img,
+.stPlotlyChart, .stDataFrame { max-width: 100%; }
 @media (max-width: 720px) {
-  .home-wrap .brand { font-size: 2rem !important; }
-  .home-wrap .tagline { font-size: 1.08rem; }
+  .home-wrap { padding: 0.85rem 0.8rem 0.8rem 0.8rem; }
+  .home-wrap .brand { font-size: 1.7rem !important; }
+  .home-wrap .tagline { font-size: 1.02rem; }
+  .home-wrap .sub { font-size: 0.95rem; }
+  [data-testid="stMetricValue"] { font-size: 1.25rem !important; }
+  [data-testid="stTabs"] button { font-size: 0.82rem !important; padding: 0.3rem 0.4rem !important; }
+  [data-testid="stHorizontalBlock"] { flex-wrap: wrap !important; }
 }
 </style>
 <div class="home-wrap">
@@ -276,6 +286,16 @@ st.caption(
     "主表结论只对本教学订单表成立，不外推到真实品牌或淘宝店铺。"
     f"全站弃单主口径为用户级 {_hero_abandon}；事件级次数对照 {_hero_event_abandon}。"
 )
+with st.expander("这些数字怎么读", expanded=True):
+    st.markdown(
+        f"- **退货率 {_hero_rr}**：这张教学订单表里，大约每 10 单有近 3 单后来退了。"
+        "它不是淘宝或某个品牌的真实退货率。\n"
+        f"- **下单前预警 AUC {_hero_auc}**：模型能把更可能退的单排到前面，"
+        f"不等于能准确说出谁会退。精确率 {_hero_prec} 表示被标成高风险的订单里，大约四成后来真退。\n"
+        f"- **弃单 {_hero_abandon}**：天池全站里，加购过的人大约一半最终没下单。"
+        f"事件级 {_hero_event_abandon} 只描述漏斗次数，两套数不要混用。\n"
+        "- **① 页的品类退货率**：先看它比全库平均高还是低，再决定要不要多核对尺码和评价。"
+    )
 
 c_guide, c_mode = st.columns([4, 1.2])
 with c_guide:
@@ -423,6 +443,10 @@ with tab_avoidance:
             "以上为历史订单统计与属性代理，**不是**对某品牌/某 SKU 的下单担保；"
             "表内无品牌专属退货率。"
         )
+        _checklist = CATEGORY_CHECKLISTS.get(str(category or ""), [])
+        if _checklist:
+            st.markdown(f"**买{category_cn}前先核对**")
+            st.markdown("\n".join(f"- {item}" for item in _checklist))
 
         if cat_ev.get("return_rate") is not None:
             m1, m2, m3 = st.columns(3)
@@ -447,6 +471,18 @@ with tab_avoidance:
                 )
             else:
                 m3.metric("相对全库", "—")
+            _rr = float(cat_ev["return_rate"])
+            _per10 = _rr * 10
+            st.caption(
+                f"怎么读：{category_cn} 退货率 {_rr:.1%}，大约每 10 单有 {_per10:.1f} 单后来退了。"
+                + (
+                    f" 全库平均 {float(overall_rr):.1%}，大约每 10 单有 {float(overall_rr) * 10:.1f} 单退。"
+                    f"「相对全库」是这两个比例相差多少个百分点，不是退货原因本身。"
+                    if overall_rr is not None
+                    else ""
+                )
+                + " 这些比例只对本教学订单表成立。"
+            )
 
         st.subheader("退货原因长什么样")
         fig_wc = ra.make_wordcloud_figure(reason_freq)
@@ -1487,7 +1523,10 @@ with tab_theory:
         "- **H2**：从基础特征到含下单瞬间尺码等全特征，预测明显变好；"
         "默认避雷路径仍用下单前特征（AUC≈0.72，精确率≈0.40）。"
         "全特征 ≈0.83 是对照上限。\n"
-        "- **H3**：下单前看没看评论、尺码表，和后来退不退有关；多重比较校正后仍然成立。"
+        "- **H3**：读评论、看尺码表的订单，退货率大约低 2 个百分点"
+        "（约 29.1%→26.9%、28.9%→26.9%）；多重比较校正后仍显著，但效应很小。"
+        "一次买多个尺码的退货率大约高 15.6 个百分点。"
+        "模特图这条不显著。"
     )
     with st.expander("假设全文与验收明细", expanded=defense_mode):
         st.caption("给老师看口径时打开；默认不把全文铺在第一屏。")

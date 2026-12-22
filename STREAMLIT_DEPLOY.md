@@ -19,12 +19,16 @@
 | Repository | `YQCH426/individual-project-ecommerce-predict` |
 | Branch | `main` |
 | Main file path | `app.py` |
-| App URL（可选） | `yqch426-ecommerce-predict`（被占用则改后缀） |
+| App URL（可选） | 已有应用沿用控制台分配名，不必改成示例名 |
 
 3. 点 **Deploy**，等 1–3 分钟至 Running。
 
-公网地址以 Cloud 控制台实际分配的 URL 为准。文档示例名不能当成已经上线的地址。  
-2026-12-22 复查 `https://yqch426-ecommerce-predict.streamlit.app` 返回 404，当前没有可打开的公网演示页。部署成功后，把控制台给出的真实 URL 写进报告。
+当前公网演示页：  
+https://individual-project-ecommerce-predict-uhlggfhgzqqcvttpnlsemu.streamlit.app/
+
+文档示例名 `https://yqch426-ecommerce-predict.streamlit.app` 不是这个应用，2026-12-22 复查返回 404。  
+Cloud 面板里仓库名可能仍显示旧拼写 `individual-preoject-ecommerce-predict`；GitHub 已改名为 `individual-project-ecommerce-predict`，旧名会跳到当前仓库。  
+推送到 `main` 后若页面仍是旧口径，到该应用 **Manage app → Reboot app**，再无痕打开上面的真实 URL。
 
 ## 2. 配置 Secrets（AI 避雷）
 

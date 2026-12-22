@@ -481,6 +481,8 @@ def write_summary(h1: dict, h2: dict, h3: dict, statements: pd.DataFrame) -> Non
         f"- 方向正确且 p<0.05 的代理数：**{h3['n_significant_directional']}**",
         f"- 方向正确且 FDR<0.05 的代理数：**{h3.get('n_significant_fdr_directional', 0)}**",
         f"- 结论（未校正）：{flag(h3['supported'])}；结论（BH-FDR）：{flag(h3.get('supported_fdr', False))}",
+        "- 效应量：读评论、看尺码表大约只低 2 个百分点；一次买多个尺码大约高 15.6 个百分点；模特图不显著。"
+        "5 万行时 p 值容易过线，对外应同时写出差距大小。",
         "- 明细：`h3_proxy_association.csv`",
         "",
         "## 总表",
@@ -489,7 +491,8 @@ def write_summary(h1: dict, h2: dict, h3: dict, statements: pd.DataFrame) -> Non
         "|---|---|",
         f"| H1 | {'规则过线，实质证据弱（n=%s）' % h1['n_categories'] if h1['supported'] else '未过线'} |",
         f"| H2 | {'支持' if h2['supported'] else '未支持'} |",
-        f"| H3 | {'支持' if h3['supported'] else '未支持'}（FDR：{'支持' if h3.get('supported_fdr') else '未支持'}） |",
+        f"| H3 | {'支持' if h3['supported'] else '未支持'}（FDR：{'支持' if h3.get('supported_fdr') else '未支持'}）；"
+        "评论/尺码表效应约 2 个百分点，模特图不显著 |",
         "",
     ]
     (OUT / "hypothesis_tests_summary.md").write_text("\n".join(lines), encoding="utf-8")

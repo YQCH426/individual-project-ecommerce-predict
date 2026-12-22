@@ -60,6 +60,59 @@ CATEGORY_BUYER_HINTS: dict[str, str] = {
     "accessories": "看实测尺寸（长宽厚/周长）与佩戴图；配饰「尺码」常指规格而非衣码。",
 }
 
+CATEGORY_CHECKLISTS: dict[str, list[str]] = {
+    "dress": [
+        "量或对照裙长、腰线位置和胸围余量，不要只看模特全身图。",
+        "搜同身高买家秀，看坐下、抬手时会不会吊、透或勒。",
+        "评价里分开搜「偏大」「偏小」「腰围」，两者是不同买家对不上自己的常穿码。",
+    ],
+    "trousers": [
+        "核对腰围、臀围、裤长和直筒/修身标注。",
+        "评价里搜「卡腿」「显腿短」「裆短」。",
+        "同一码不同裤型不要直接套用平时尺码。",
+    ],
+    "jeans": [
+        "对照常穿牛仔裤的腰围和裤型（直筒/阔腿/小脚），不要只看时装裤码。",
+        "弹性面料也要看洗后是否松垮。",
+        "评价里搜「勒腰」「裤长短」「大腿紧」。",
+    ],
+    "t_shirt": [
+        "看衣长、肩宽、胸围，宽松款按胸围选，不要按习惯码盲选。",
+        "评价里搜「透」「缩水」「领口松」。",
+        "对比同身高晒图的衣长是否盖住腰。",
+    ],
+    "shoes": [
+        "对照脚长、脚宽和鞋楦说明，不要直接套运动鞋码。",
+        "评价里搜「偏大半码」「偏窄」「磨脚」。",
+        "看内长厘米数，而不是只看 37/38 这种标码。",
+    ],
+    "activewear": [
+        "看压缩感和弹力评价，确认跑步或健身时会不会压档、磨腿。",
+        "评价里搜「透」「卷边」「尺码偏小」。",
+        "紧身款按实际围度选，不要按宽松常服码。",
+    ],
+    "knitwear": [
+        "看厚度、起球和洗后缩水反馈。",
+        "针织容易越穿越松，优先看洗后评价。",
+        "对照衣长和肩宽，不要只看面料特写。",
+    ],
+    "jacket": [
+        "核对照肩宽、袖长，以及里面能否再穿一件毛衣。",
+        "外套码常和内搭习惯码不同。",
+        "评价里搜「袖短」「肩窄」「拉链紧」。",
+    ],
+    "lingerie": [
+        "对照罩杯、底围或尺码表，优先看测量图。",
+        "不要只按平时内衣码或模特图下单。",
+        "评价里搜「空杯」「勒」「肩带滑」。",
+    ],
+    "accessories": [
+        "看长宽厚或周长的实测厘米数，配饰尺码通常不是衣码。",
+        "对照佩戴图，看实际大小而不是主图比例。",
+        "评价里搜「比想象小」「掉色」「五金」。",
+    ],
+}
+
 BASE_DIR = Path(__file__).resolve().parent
 TABLES = BASE_DIR / "outputs" / "tables"
 CATEGORY_SUMMARY = TABLES / "category_level_summary.csv"
@@ -1721,17 +1774,24 @@ def build_fallback_advice_json(evidence: dict[str, Any] | None = None) -> dict[s
     buyer_hint = CATEGORY_BUYER_HINTS.get(
         code, "对照尺码表、同身材晒图与「偏大/偏小」评价。"
     )
+    checklist = CATEGORY_CHECKLISTS.get(code) or []
     tips: list[str] = []
     if focal:
         tips.append(
             f"你关注的「{focal.get('label')}」：{slice_vs}。"
             f"评价里优先搜：{slice_top}。"
         )
+        if checklist:
+            tips.append(checklist[0])
     else:
         tips.append(
             f"买{cn}时：{buyer_hint}"
             + "（当前无可用属性切片时，这是品类整体建议，不是单品/品牌专属。）"
         )
+        for item in checklist[:2]:
+            if len(tips) >= 3:
+                break
+            tips.append(item)
     for tip in (attr_ev.get("scenario_tips") or [])[:1]:
         tips.append(f"场景清单：{tip}")
     if attr_ev.get("length_tip") and len(tips) < 3:
