@@ -13,7 +13,7 @@
 | 页签 | 说明 |
 |---|---|
 | **① 避雷建议** | 品类/商品输入 → 退货要点；品牌知识库须确认；非品牌专属退货率、非下单担保 |
-| **② 购买转化** | 天池行为宏观漏斗（浏览→加购→收藏→下单） |
+| **② 购买转化** | 天池行为漏斗；弃单主口径用户级约 52%，事件级约 64% 仅对照 |
 | **③ 退货风险预测** | 默认 `pre_decision`≈0.72；全特征对照≈0.83 须分清 |
 | **④ 研究说明** | 假设验收、**可点击数据源链接**、跨品类附录 |
 | **⑤ 扩展·按品类漏斗** | REES46 可读品类 view→cart→purchase（与①退货细类不对齐） |
@@ -26,21 +26,23 @@
 
 - **用途**：退货词云、退货预测、AI 属性切片。
 - **内容**：5 万单；含品类、面料、版型、价格、尺码匹配等，以及 `returned` / `return_reason`（**无品牌列**）。
+- **数据声明**：本表呈教学订单表特征（正好 50,000 行、`ORD000000`–`ORD049999`、无缺失、无日期）。官方下载页现已失效，未能复核原始采集说明。结论只对这张表成立，**不是**某真实品牌、淘宝或天池订单，也不能外推到真实店铺。
 - **下载当时官方页（本机 2026-11-17）**：[Kaggle · Will This Order Come Back?](https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back)  
   2026-12-22 公开复查该页返回 404；寻源证据与 SHA-256 见 [`fashion_returns_provenance.md`](outputs/tables/fashion_returns_provenance.md)。
 - **当前可点击复现 URL（本项目 GitHub）**：  
   https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
   （浏览页：[blob/main/…](https://github.com/YQCH426/individual-project-ecommerce-predict/blob/main/fashion_returns_master.csv)）
-- **产品路径指标（默认）**：`pre_decision` RF AUC ≈ **0.718**（见 `decision_timing_model_metrics.csv`）。  
-- **全特征对照（含下单瞬间）**：同划分 LR ≈ **0.837** / RF ≈ **0.834**（`model_comparison_metrics.csv`，22 特征）。  
+- **产品路径指标（默认）**：`pre_decision` RF AUC ≈ **0.718**，精确率 ≈ **0.396**，召回 ≈ **0.777**（见 `decision_timing_model_metrics.csv`）。AUC 只说明排序；高风险不等于会退。  
+- **全特征对照（含下单瞬间）**：同划分 LR ≈ **0.837** / RF ≈ **0.834**（`model_comparison_metrics.csv`，22 特征）。这是上限对照，不是付款前避雷分数。  
 - **Cloud**：约 5MB **已入库**；行为大 CSV 仍不入库。
 - **品牌**：[`data/brand_lexicon.csv`](data/brand_lexicon.csv) 为知识库建议，须确认后才写入档次；禁止品牌专属退货率。
 
 ### ② 天池 `UserBehavior.csv` —— 淘宝用户行为（漏斗）
 
 - **官方链接**：[天池 · User Behavior Data from Taobao](https://tianchi.aliyun.com/dataset/649)
-- **本项目指标**：cart 弃单约 **52.1%**，cart→buy 约 **47.9%**，中位间隔约 **42.3 小时**。
-- **存放**：本地 `data/raw/UserBehavior.csv` 或根目录；**不入库**（约 3GB）。Cloud 用已入库汇总表 `outputs/tables/stage1_sor_macro_funnel.csv`。
+- **主口径（用户级）**：加购过的用户里，约 **52.1%** 最终未下单；cart→buy 约 **47.9%**；中位间隔约 **42.3 小时**（`user_level_conversion_stats.csv`）。
+- **对照（事件级）**：按行为次数，`1 - buy/cart` ≈ **63.6%**。只描述漏斗柱高，不和用户级 52.1% 混用。
+- **存放**：本地 `data/raw/UserBehavior.csv` 或根目录；**不入库**（约 3GB）。Cloud 用已入库汇总表。
 
 ### ③ REES46 多品类行为 —— 扩展可读品类漏斗
 
@@ -98,7 +100,7 @@ DEEPSEEK_API_KEY = "你的密钥"
 ### 5. 启动
 
 ```bash
-streamlit run app.py
+python -m streamlit run app.py
 ```
 
 公网部署见 [`STREAMLIT_DEPLOY.md`](STREAMLIT_DEPLOY.md)。
@@ -138,7 +140,7 @@ python return_model.py          # 训练并导出图表到 output/
 python -m pytest tests/ -q      # 单测（含可复现回归）
 ```
 
-Cloud / 本地随机森林统一 `RF_N_ESTIMATORS=200`；报告对照数字以 `outputs/tables/model_comparison_metrics.csv` 为准。
+Cloud / 本地随机森林统一 `RF_N_ESTIMATORS=200`。产品默认路径数字以 `outputs/tables/decision_timing_model_metrics.csv` 的 `pre_decision` 为准；`model_comparison_metrics.csv` 只作 22 特征对照。
 
 交付范围见 [`SCOPE.md`](SCOPE.md)（本机其它课程文件未跟踪、不计入本项目）。
 

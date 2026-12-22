@@ -38,6 +38,9 @@ def test_official_source_records_kaggle_download_page():
     assert expected in text
     assert "11038515" in text
     assert "418ca35aa9687163825d6e3f4e2431e823f3e14e11fb9bf78c53f81cd1dd2dbd" in text
+    assert "教学订单表" in text
+    assert "C:\\Users\\" not in text
+    assert "C:/Users/" not in text
 
 
 def test_pre_decision_excludes_size_mismatch():

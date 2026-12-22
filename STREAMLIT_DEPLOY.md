@@ -7,7 +7,7 @@
 > - `UserBehavior.csv`（约 3GB）**不入库** → 行为漏斗页自动改用
 >   `outputs/tables/stage1_sor_macro_funnel.csv`（本地全量聚合结果，数字一致），
 >   顶部会显示「Cloud 降级」横幅；页面不崩溃、不空等扫描。
-> - 退货模型：默认路径 `pre_decision` 的 joblib **已入库**（`outputs/models/rf_pre_decision_n200_…joblib`），Cloud 优先加载、避免冷启动；`RF_N_ESTIMATORS=200`。报告数字以 `decision_timing` / `model_comparison` 入库表为准。
+> - 退货模型：默认路径 `pre_decision` 的 joblib **已入库**（`outputs/models/rf_pre_decision_n200_…joblib`），Cloud 优先加载、避免冷启动；`RF_N_ESTIMATORS=200`。产品默认数字以 `decision_timing_model_metrics.csv` 的 `pre_decision` 为准；`model_comparison` 只作 22 特征对照。主表按教学订单表使用，结论不外推到真实店铺。
 
 ## 1. 登录并新建应用
 
@@ -23,7 +23,7 @@
 
 3. 点 **Deploy**，等 1–3 分钟至 Running。
 
-公网地址形如：`https://yqch426-ecommerce-predict.streamlit.app`
+公网地址以 Cloud 控制台实际分配的 URL 为准。文档示例名不能当成已经上线的地址。
 
 ## 2. 配置 Secrets（AI 避雷）
 

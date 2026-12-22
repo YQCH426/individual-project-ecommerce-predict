@@ -29,5 +29,5 @@
 
 ## 人工 / 测试集（可选）
 
-- 满意度表：`llm_advice_human_rubric.csv`
+- 满意度表：`llm_advice_human_rubric.csv` **尚未采集**（分数列为空），不计入通过条件
 - 标签对比：`llm_advice_testset_labels.csv`（已对比）

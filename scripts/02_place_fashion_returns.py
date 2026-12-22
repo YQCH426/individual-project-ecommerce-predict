@@ -19,8 +19,8 @@ OUT_CSV = ROOT / "fashion_returns_master.csv"
 OUT_DICT = ROOT / "data_dictionary.csv"
 PROVENANCE = ROOT / "outputs" / "tables" / "fashion_returns_provenance.md"
 
-SRC_DIR = Path(r"C:\Users\23222\Downloads\archive")
-SRC_ZIP = Path(r"C:\Users\23222\Downloads\archive.zip")
+SRC_DIR = Path.home() / "Downloads" / "archive"
+SRC_ZIP = Path.home() / "Downloads" / "archive.zip"
 
 REQUIRED_FEATURES = [
     "marketplace_region",
@@ -105,6 +105,10 @@ def main() -> None:
     df[ordered].to_csv(OUT_CSV, index=False)
 
     PROVENANCE.parent.mkdir(parents=True, exist_ok=True)
+    existing = PROVENANCE.read_text(encoding="utf-8") if PROVENANCE.exists() else ""
+    if "418ca35aa9687163825d6e3f4e2431e823f3e14e11fb9bf78c53f81cd1dd2dbd" in existing:
+        print("keep maintained provenance:", PROVENANCE)
+        return
     PROVENANCE.write_text(
         "\n".join(
             [
@@ -115,12 +119,11 @@ def main() -> None:
                 "本机下载记录锁定：",
                 "https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back",
                 "",
-                f"- 本地压缩包：`{SRC_ZIP}`"
-                "（内含 `fashion_returns_master.csv` + `data_dictionary.csv`）",
-                f"- 已解压副本：`{src_master}`",
-                f"- 复制到项目根：`{OUT_CSV}`",
-                f"- 字段字典：`{OUT_DICT if src_dict else '（无）'}`",
-                "- 完整哈希、列顺序与 404 复查见仓库已维护的 provenance 正文。",
+                "- 下载压缩包：本机 `Downloads/archive.zip`（不入库；"
+                "内含 `fashion_returns_master.csv` + `data_dictionary.csv`）",
+                "- 复制到项目根：`fashion_returns_master.csv`",
+                f"- 字段字典：`{'data_dictionary.csv' if src_dict else '（无）'}`",
+                "- 完整哈希、列顺序、数据声明与 404 复查见仓库已维护的 provenance 正文。",
                 "",
                 "## 列校验",
                 "",

@@ -5,7 +5,7 @@ AI 避雷导购：结构化证据组装 + 固定 JSON 输出约定。
   - 品类样本量、退货率、Top 退货原因、期望落差占比
   - 商品细分：面料 / 版型 / 精选档切片退货率与 Top 原因（品牌仅知识库建议，非主表率）
   - 用户陈述的长短（无字段，仅核对提示）
-  - 行为侧宏观：cart 弃单率 / cart→buy / 中位决策间隔（匿名漏斗，不与中文品类对齐）
+  - 行为侧宏观：用户级 cart 弃单率 / cart→buy / 中位决策间隔（匿名漏斗，不与中文品类对齐）
 
 LLM 必须区分：
   - 事前预警（感知风险 / 决策犹豫）→ pre_purchase_risk
@@ -1218,7 +1218,7 @@ def build_structured_evidence(
         "data_boundary": {
             "returns_side": (
                 "fashion_returns_master 服装/时尚品类；可按 fabric/fit_type/is_premium 细分；"
-                "无独立品牌名与衣长字段"
+                "无独立品牌名与衣长字段。本表呈教学订单表特征，结论不外推到真实品牌或淘宝订单"
             ),
             "behavior_side": "UserBehavior 匿名 category_id 宏观漏斗，不与中文服装品类硬对齐",
         },
@@ -1333,7 +1333,7 @@ def evidence_to_display_rows(evidence: dict[str, Any]) -> pd.DataFrame:
                 },
                 {
                     "区块": "行为宏观(匿名)",
-                    "字段": "cart 弃单率",
+                    "字段": "用户级 cart 弃单率",
                     "值": _pct(beh.get("cart_abandon_rate")),
                 },
                 {

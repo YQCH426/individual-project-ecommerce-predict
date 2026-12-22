@@ -25,6 +25,48 @@ def test_acceptance_auc_bands():
         assert lo <= auc <= hi, f"{model} auc={auc}"
 
 
+def test_pre_decision_timing_table_is_product_default():
+    path = ROOT / "outputs" / "tables" / "decision_timing_model_metrics.csv"
+    assert path.exists()
+    df = pd.read_csv(path)
+    pre = df.loc[df["feature_set"] == "pre_decision"]
+    assert not pre.empty
+    auc = float(pre.iloc[0]["auc"])
+    prec = float(pre.iloc[0]["precision"])
+    rec = float(pre.iloc[0]["recall"])
+    assert 0.70 <= auc <= 0.74
+    assert 0.35 <= prec <= 0.45
+    assert 0.72 <= rec <= 0.82
+
+
+def test_user_level_abandon_is_primary_metric():
+    path = ROOT / "outputs" / "tables" / "user_level_conversion_stats.csv"
+    assert path.exists()
+    row = pd.read_csv(path).iloc[0]
+    abandon = float(row["cart_abandon_rate"])
+    assert 0.51 <= abandon <= 0.53
+
+
+def test_pre_decision_retrain_auc_near_table():
+    import return_model as rm
+
+    csv_path = ROOT / "fashion_returns_master.csv"
+    if not csv_path.exists():
+        pytest.skip("no fashion csv")
+    result = rm.train_return_model(
+        csv_path=csv_path,
+        feature_set="pre_decision",
+        n_estimators=rm.RF_N_ESTIMATORS,
+        random_state=42,
+    )
+    table = pd.read_csv(ROOT / "outputs" / "tables" / "decision_timing_model_metrics.csv")
+    expected = float(table.loc[table["feature_set"] == "pre_decision", "auc"].iloc[0])
+    auc = float(result.metrics["auc"])
+    assert abs(auc - expected) <= 0.015, f"retrained auc={auc:.4f} vs table {expected:.4f}"
+    assert result.feature_set == "pre_decision"
+    assert "size_mismatch" not in (result.feature_columns or [])
+
+
 def test_acceptance_split_meta():
     path = ROOT / "outputs" / "tables" / "model_comparison_metrics.csv"
     df = pd.read_csv(path)

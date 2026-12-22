@@ -18,8 +18,10 @@
 - 其它课程目录（如 `weeks/`、`sse_point_forecast/`、`star50_week_forecast/`）
 - 本地报告/课件（`.docx`、`.zip`、讲稿等）
 - 本地密钥（`.streamlit/secrets.toml`、`.env`）
-- 运行时模型缓存 `outputs/models/*.joblib`
+- 除默认路径制品外的运行时模型缓存 `outputs/models/*.joblib`
 - 约 3GB 的 `UserBehavior.csv`（Cloud 用入库汇总表降级）
+
+主表声明：`fashion_returns_master.csv` 是教学订单表口径，结论不外推到真实品牌或淘宝订单。
 
 品牌知识库（交付内）：`data/brand_lexicon.csv` — 建议确认，非主表品牌退货率。
 

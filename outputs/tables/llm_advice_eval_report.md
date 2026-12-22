@@ -34,7 +34,7 @@
 
 ## 条件允许时的人工 / 测试集
 
-- 人工表已就绪：`llm_advice_human_rubric.csv`（填 1–5 分后可再汇总）；
+- 人工满意度尚未采集：`llm_advice_human_rubric.csv` 分数列为空，不计入通过条件；
 - 测试集对比已运行 → `llm_advice_eval_label_compare.csv`。
 
 ## 复现

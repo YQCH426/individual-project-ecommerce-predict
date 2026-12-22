@@ -1,7 +1,7 @@
 # 附录：有官方链接的公开数据源（对照用，不替换主模型）
 
 > **性质**：扩源只加厚「可点开的官方页 + 对照叙事」；**不**替换 `fashion_returns_master` 主建模，**不**重训并改口主 AUC。  
-> **主表寻源**：见 `fashion_returns_provenance.md`（本机下载页为 Kaggle `sergionefedov/will-this-order-come-back`；2026-12-22 该页 404；SHA-256 制品化）。
+> **主表寻源**：见 `fashion_returns_provenance.md`（本机下载页为 Kaggle `sergionefedov/will-this-order-come-back`；2026-12-22 该页 404；SHA-256 制品化）。主表按教学订单表使用，结论不外推到真实店铺。
 
 ## 1. 本项目已用（主路径 / 扩展页）
 
@@ -27,4 +27,4 @@
 
 ## 3. 报告可用表述
 
-> 主退货建模使用仓库内已校验的 `fashion_returns_master.csv`（SHA-256 见 provenance）。本机下载页为 Kaggle `sergionefedov/will-this-order-come-back`；2026-12-22 该页复查为 404，当前可点击复现以本仓库 raw 为准。天池与 REES46 提供可点击的行为侧官方页。另列有官方链接的 Boutique / Apparel BI / ReturnIQ 等公开表，仅作原因分布或行业对照附录，不并入主模型特征白名单。
+> 主退货建模使用仓库内已校验的 `fashion_returns_master.csv`（SHA-256 见 provenance）。本表按教学订单表使用，结论不外推到真实店铺。本机下载页为 Kaggle `sergionefedov/will-this-order-come-back`；2026-12-22 该页复查为 404，当前可点击复现以本仓库 raw 为准。天池与 REES46 提供可点击的行为侧官方页。另列有官方链接的 Boutique / Apparel BI / ReturnIQ 等公开表，仅作原因分布或行业对照附录，不并入主模型特征白名单。

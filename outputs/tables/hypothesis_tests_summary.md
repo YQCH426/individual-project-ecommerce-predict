@@ -25,7 +25,8 @@
 - AUC basic=**0.6901**，full=**0.8332**，ΔAUC=**0.1430**
 - ΔAUC 95%CI = **[0.1327, 0.1534]**
 - F1 basic=**0.4586**，full=**0.6314**
-- 结论：**支持**
+- 结论：**支持**（这是特征增量检验，不是付款前产品分数）
+- 产品默认路径：`pre_decision` AUC ≈ **0.718**，精确率 ≈ **0.396**，召回 ≈ **0.777**；高风险不等于会退
 - 明细：`h2_model_comparison.csv`
 - 决策时点升级对照见：`decision_timing_model_metrics.csv` / `theory_tech_upgrade_acceptance.md`
 

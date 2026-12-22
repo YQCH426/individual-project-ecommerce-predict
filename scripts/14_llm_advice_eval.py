@@ -693,8 +693,8 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
                 if n
                 else None
             ),
-            "human_rubric_path": str(RUBRIC_CSV) if RUBRIC_CSV.exists() else "",
-            "testset_labels_path": str(LABELS_CSV) if LABELS_CSV.exists() else "",
+            "human_rubric_path": RUBRIC_CSV.name if RUBRIC_CSV.exists() else "",
+            "testset_labels_path": LABELS_CSV.name if LABELS_CSV.exists() else "",
             "testset_compared": False,
         }
     )
@@ -747,10 +747,22 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
         ).to_csv(LABELS_CSV, index=False)
 
     # 报告
+    human_filled = False
+    if RUBRIC_CSV.exists():
+        _rubric = pd.read_csv(RUBRIC_CSV)
+        score_cols = [c for c in _rubric.columns if str(c).startswith("score_")]
+        if score_cols:
+            human_filled = bool(
+                _rubric[score_cols].apply(pd.to_numeric, errors="coerce").notna().any().any()
+            )
     human_note = (
-        f"人工表已就绪：`{RUBRIC_CSV.name}`（填 1–5 分后可再汇总）；"
-        if RUBRIC_CSV.exists()
-        else "人工表未创建。"
+        f"人工满意度已采集：`{RUBRIC_CSV.name}`。"
+        if human_filled
+        else (
+            f"人工满意度尚未采集：`{RUBRIC_CSV.name}` 分数列为空，不计入通过条件。"
+            if RUBRIC_CSV.exists()
+            else "人工表未创建；未采集人工分不计入通过条件。"
+        )
     )
     label_note = (
         f"测试集对比已运行 → `llm_advice_eval_label_compare.csv`。"
@@ -875,7 +887,11 @@ python scripts/14_llm_advice_eval.py --live    # 有 DEEPSEEK_API_KEY 时
         "",
         "## 人工 / 测试集（可选）",
         "",
-        f"- 满意度表：`{RUBRIC_CSV.name}`",
+        (
+            f"- 满意度表：`{RUBRIC_CSV.name}` 已采集"
+            if human_filled
+            else f"- 满意度表：`{RUBRIC_CSV.name}` 尚未采集（分数列为空），不计入通过条件"
+        ),
         f"- 标签对比：`{LABELS_CSV.name}`" + ("（已对比）" if summary.get("testset_compared") else "（填后重跑）"),
         "",
     ]

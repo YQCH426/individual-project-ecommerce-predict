@@ -1,10 +1,11 @@
 """
-随机森林退货预测模型（基于 Kaggle fashion_returns_master.csv）
+随机森林退货预测模型（基于仓库 fashion_returns_master.csv 教学订单表）
 ====================================================================
 
 一、任务说明
 --------------------------------------------------------------------
-输入订单在下单前即可获得的特征（品类、面料、价格、尺码匹配度、历史行为等），
+默认产品路径只用下单前可得特征（``pre_decision``：品类、面料、价格、历史行为等）。
+尺码匹配度属于下单瞬间信息，只进入 ``at_order`` 对照，不作为付款前避雷输入。
 预测该订单是否会被退货（``returned`` = 1 表示退货，0 表示未退货）。
 这是一个典型的**二分类**问题，评价重点在"能不能把会退货的订单捞出来"，
 因此除准确率外，还需要重点关注**召回率 Recall** 与 **AUC**。
@@ -290,7 +291,7 @@ class ReturnModelResult:
     test_size: int
     defaults: Dict[str, object]
     data: pd.DataFrame
-    feature_set: str = "at_order"
+    feature_set: str = "pre_decision"
     feature_columns: Optional[List[str]] = None
     decision_threshold: float = 0.5
     risk_band_low: float = DEFAULT_RISK_LOW
@@ -595,7 +596,7 @@ def train_return_model(
     test_size: float = TEST_SIZE,
     random_state: int = RANDOM_STATE,
     n_estimators: int = 200,
-    feature_set: str = "at_order",
+    feature_set: str = "pre_decision",
 ) -> ReturnModelResult:
     """
     一步到位：读数据 -> 定义特征 -> 划分数据集 -> 训练随机森林 -> 评估。
@@ -604,8 +605,8 @@ def train_return_model(
     特征侧严格排除 ``returned`` / ``return_reason`` / ``order_id``。
 
     ``feature_set``：
-      - ``at_order``：PRE_DECISION + AT_CHECKOUT（默认，与历史全量一致）
-      - ``pre_decision``：仅浏览/比较阶段可得特征（更贴事前预警）
+      - ``pre_decision``：仅浏览/比较阶段可得特征（产品默认，事前预警）
+      - ``at_order``：PRE_DECISION + AT_CHECKOUT（全特征对照，含下单瞬间）
       - ``basic``：仅 BASIC 构念组
 
     :param csv_path: 退货数据 CSV 路径
@@ -1055,15 +1056,23 @@ def business_conclusions(result: ReturnModelResult, top_n: int = 5) -> List[str]
 
     # 指标层面的整体结论
     auc = float(metrics["auc"])
-    if auc >= 0.8:
-        rank_note = "这套特征下 AUC 到了 0.8 左右，能把更可能退的单排到前面。"
+    fs = str(getattr(result, "feature_set", "") or "pre_decision")
+    if fs == "pre_decision":
+        rank_note = (
+            "这是默认产品路径：下单前可得特征。"
+            f"精确率 {metrics['precision']:.2%}，高风险不等于会退。"
+            "含下单瞬间的全特征对照约 0.83，不能当成付款前分数。"
+        )
+    elif auc >= 0.8:
+        rank_note = "这是含下单瞬间的对照特征，AUC 到了 0.8 左右，能把更可能退的单排到前面。"
     else:
-        rank_note = "这套特征的 AUC 不到 0.8，排序能力有限（下单前方案看不到下单瞬间的尺码偏差）。"
+        rank_note = "这套特征的 AUC 不到 0.8，排序能力有限。"
     conclusions: List[str] = [
-        f"**整体表现**：当前随机森林准确率 {metrics['accuracy']:.2%}、召回率 {metrics['recall']:.2%}、"
+        f"**整体表现**：当前随机森林准确率 {metrics['accuracy']:.2%}、"
+        f"精确率 {metrics['precision']:.2%}、召回率 {metrics['recall']:.2%}、"
         f"F1 {metrics['f1']:.2%}、AUC {metrics['auc']:.4f}。{rank_note}"
         "同一全特征划分上，逻辑回归 AUC 约 0.837、随机森林约 0.834，排序打平；"
-        "不要把随机森林说成明显更强。"
+        "不要把随机森林说成明显更强。结论只对本教学订单表成立。"
     ]
 
     # 特征重要性结论

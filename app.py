@@ -160,10 +160,12 @@ HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
-# 首页数字：订单/退货率来自主表汇总；AUC 只报默认产品路径 pre_decision（不与 0.83 打架）
+# 首页数字：订单/退货率来自主表汇总；AUC 只报默认产品路径 pre_decision
 _hero_orders = "50,000"
 _hero_rr = "28.1%"
 _hero_auc = "≈0.72"
+_hero_prec = "≈0.40"
+_hero_recall = "≈0.78"
 _hero_auc_help = "下单前可得特征（pre_decision）；含下单瞬间全特征≈0.83 见③对照"
 _cat_sum = TABLES_DIR / "category_level_summary.csv"
 if _cat_sum.exists():
@@ -181,19 +183,34 @@ _timing_csv = TABLES_DIR / "decision_timing_model_metrics.csv"
 if _timing_csv.exists():
     try:
         _tm = pd.read_csv(_timing_csv)
-        _pre = _tm.loc[_tm["feature_set"] == "pre_decision", "auc"]
-        if not _pre.empty and pd.notna(_pre.iloc[0]):
-            _hero_auc = f"{float(_pre.iloc[0]):.2f}"
+        _pre_rows = _tm.loc[_tm["feature_set"] == "pre_decision"]
+        if not _pre_rows.empty:
+            _pre = _pre_rows.iloc[0]
+            if pd.notna(_pre.get("auc")):
+                _hero_auc = f"{float(_pre['auc']):.2f}"
+            if pd.notna(_pre.get("precision")):
+                _hero_prec = f"{float(_pre['precision']):.2f}"
+            if pd.notna(_pre.get("recall")):
+                _hero_recall = f"{float(_pre['recall']):.2f}"
+    except Exception:
+        pass
+_user_conv_csv = TABLES_DIR / "user_level_conversion_stats.csv"
+_hero_abandon = "约 52%"
+_hero_event_abandon = "约 64%"
+if _user_conv_csv.exists():
+    try:
+        _uc = pd.read_csv(_user_conv_csv)
+        if "cart_abandon_rate" in _uc.columns and pd.notna(_uc.iloc[0]["cart_abandon_rate"]):
+            _hero_abandon = f"{float(_uc.iloc[0]['cart_abandon_rate']):.0%}"
     except Exception:
         pass
 _funnel_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
-_hero_abandon = "约 64%"
 if _funnel_csv.exists():
     try:
         _fn = pd.read_csv(_funnel_csv)
         _buy = _fn.loc[_fn["stage_en"] == "buy", "abandon_vs_prev"]
         if not _buy.empty and pd.notna(_buy.iloc[0]):
-            _hero_abandon = f"{float(_buy.iloc[0]):.0%}"
+            _hero_event_abandon = f"{float(_buy.iloc[0]):.0%}"
     except Exception:
         pass
 
@@ -254,7 +271,10 @@ m3.metric("下单前预警 AUC", _hero_auc)
 st.caption(
     f"订单数来自 `fashion_returns_master` 合计（{_hero_orders} 行）；"
     f"退货率 = 退货单 / 订单。"
-    f"AUC 为默认路径 pre_decision（{_hero_auc_help}）。"
+    f"AUC 为默认路径 pre_decision（{_hero_auc_help}）；"
+    f"精确率 {_hero_prec}、召回 {_hero_recall}。高风险不等于会退。"
+    "主表结论只对本教学订单表成立，不外推到真实品牌或淘宝店铺。"
+    f"全站弃单主口径为用户级 {_hero_abandon}；事件级次数对照 {_hero_event_abandon}。"
 )
 
 c_guide, c_mode = st.columns([4, 1.2])
@@ -262,7 +282,7 @@ with c_guide:
     st.markdown(
         f"**怎么逛**  "
         f"① 先说想买什么，拿退货结论和避雷要点 → "
-        f"② 全站加购后约 {_hero_abandon} 没买完 → "
+        f"② 加购过的人里约 {_hero_abandon} 最终没买 → "
         f"③ 估这笔单会不会退 → "
         f"④ 男装/美妆/数码对照 → "
         f"⑤ 换品类看购买过程"
@@ -278,7 +298,8 @@ with c_mode:
 with st.expander("三套数据各答什么（完整说明）", expanded=False):
     st.markdown(
         "- **① 结论**：选品类 + 勾选材质/版型/档次 → 分层给退货基线、属性切片与表外清单（品牌无专属率）。\n"
-        "- **② 犹豫**：天池全站行为，没有商品名，不能说成某个细类的弃购率。\n"
+        "- **② 犹豫**：天池全站行为，没有商品名，不能说成某个细类的弃购率。"
+        "弃单主口径是用户级：加购过的人里约 52% 最终没买；漏斗柱高是事件次数对照。\n"
         "- **⑤ 换品类**：另一套公开数据；服装细类加购多为 0，不能解释①的退货。\n"
         "- **④ 附录**：男装 / 美妆 / 数码是行业对照，**没有**混进预测模型。\n"
         "- **可点击数据源链接**（天池 / REES46 / 退货寻源）见 **④ 研究说明**。"
@@ -288,7 +309,8 @@ if defense_mode:
     with st.expander("数据范围与运行环境（答辩说明）", expanded=True):
         st.markdown(
             "- **退货侧**（词云 / AI）：`fashion_returns_master.csv` 服装/时尚 10 细类；"
-            "**不含**男装、美妆、数码。品类选择**仅在①页**。\n"
+            "**不含**男装、美妆、数码。品类选择**仅在①页**。"
+            "本表呈教学订单表特征（5 万行、顺序订单号、无缺失/无日期），结论不外推到真实品牌或淘宝订单。\n"
             "- **行为侧**（购买转化页）：`UserBehavior.csv`（天池）；匿名 `category_id` 宏观漏斗，"
             "**不与**服装细类硬对齐。\n"
             "- **③ 预测**用表单自填特征，不依赖①的品类选择。\n"
@@ -327,9 +349,13 @@ tab_avoidance, tab_behavior, tab_model, tab_theory, tab_rees46 = st.tabs(
 with tab_avoidance:
     st.subheader("① 你想买什么？")
     st.caption("选出品类后，下面立刻给出结论：别人为什么退、你该避什么。")
+    st.caption(
+        "结论只对这张服装订单教学表成立，不是某真实品牌、淘宝或天池店铺的退货率。"
+    )
     if defense_mode:
         st.caption(
             "本页用退货主表（同③）；可点击数据源链接见 **④ 研究说明**，此处不堆外链。"
+            "官方下载页 2026-12-22 复查 404，当前复现以仓库主表与 SHA-256 为准。"
         )
     if fashion_categories:
         category = st.selectbox(
@@ -980,13 +1006,37 @@ with tab_behavior:
         cart_to_buy = (n_buy / n_cart) if n_cart else 0.0
         cart_abandon = 1.0 - cart_to_buy if n_cart else 0.0
 
-        st.success(
-            f"**这意味着什么**：每 100 次浏览大约只有 **{pv_to_cart * 100:.0f}** 次加购；"
-            f"加购的人里大约 **{cart_abandon * 100:.0f}%** 最终没买完"
-            f"（加购→下单约 {cart_to_buy:.0%}）。"
-            "生活理解：购物车里堆着不结账很常见，不一定是「这个连衣裙」的问题——"
-            "本页是全站匿名汇总。"
-        )
+        _user_abandon = None
+        _user_cart_to_buy = None
+        _user_hours = None
+        if _user_conv_csv.exists():
+            try:
+                _uc_row = pd.read_csv(_user_conv_csv).iloc[0]
+                _user_abandon = float(_uc_row["cart_abandon_rate"])
+                _user_cart_to_buy = float(_uc_row["cart_to_buy_rate"])
+                _user_hours = float(_uc_row["median_cart_to_buy_hours"])
+            except Exception:
+                _user_abandon = None
+        if _user_abandon is not None:
+            st.success(
+                f"**这意味着什么（用户级主口径）**：加购过的人里大约 **{_user_abandon:.0%}** "
+                f"最终没买完（cart→buy 约 {_user_cart_to_buy:.1%}，"
+                f"中位间隔约 {_user_hours:.1f} 小时）。"
+                f"下方漏斗是**事件次数**：每 100 次浏览大约只有 **{pv_to_cart * 100:.0f}** 次加购；"
+                f"按次数，加购→下单约 {cart_to_buy:.0%}，"
+                f"事件级未买完约 {cart_abandon:.0%}，只作对照。"
+                "生活理解：购物车里堆着不结账很常见，不一定是「这个连衣裙」的问题——"
+                "本页是全站匿名汇总。"
+            )
+        else:
+            st.success(
+                f"**这意味着什么（事件级对照）**：每 100 次浏览大约只有 **{pv_to_cart * 100:.0f}** 次加购；"
+                f"按行为次数，加购后大约 **{cart_abandon * 100:.0f}%** 最终没买完"
+                f"（加购→下单约 {cart_to_buy:.0%}）。"
+                "用户级主口径表暂不可用。"
+                "生活理解：购物车里堆着不结账很常见，不一定是「这个连衣裙」的问题——"
+                "本页是全站匿名汇总。"
+            )
         st.plotly_chart(fig_behavior, use_container_width=True)
         if defense_mode:
             engine = behavior_meta.get("engine", "duckdb")
@@ -1001,11 +1051,17 @@ with tab_behavior:
         conversion_df = compute_conversion_rates(behavior_meta["counts"])
         st.dataframe(conversion_df, use_container_width=True)
         st.subheader("怎么读这张图")
+        _user_read = ""
+        if _user_abandon is not None:
+            _user_read = (
+                f"- **用户级主口径**：加购过的人里约 **{_user_abandon:.1%}** 最终没买"
+                f"（cart→buy 约 {_user_cart_to_buy:.1%}）。这是对外主数字。\n"
+            )
         st.markdown(
             f"""
-            - **浏览 → 加购 ≈ {pv_to_cart:.1%}**：大部分浏览不会进购物车。
-            - **加购 → 下单 ≈ {cart_to_buy:.1%}**（约 {cart_abandon:.0%} 弃单）：
-              对应「下单前感知风险 → 放弃购买」。
+            {_user_read}            - **浏览 → 加购 ≈ {pv_to_cart:.1%}**：大部分浏览不会进购物车（事件次数）。
+            - **事件级对照**：按次数，加购 → 下单 ≈ {cart_to_buy:.1%}，
+              未买完约 {cart_abandon:.0%}（`1 - buy/cart`）。只描述漏斗柱高，不和用户级数字混用。
             - 退货原因请回 **① 避雷建议**；本页只提供行为侧背景，两套数据不要硬贴成同一品类。
             """
         )
@@ -1019,9 +1075,11 @@ with tab_model:
     st.header("这笔单会不会退")
     st.info(
         "**先看这个**：用历史订单估一笔单会不会退。"
-        "默认「下单前可得」路径 RF AUC 约 **0.72**（付款前避雷）。"
-        "下方对照表是 **22 个全特征**（含下单瞬间尺码等）约 **0.83**，不要当成默认路径分数。"
+        "默认「下单前可得」路径 RF AUC 约 **0.72**，精确率约 **0.40**，召回约 **0.78**。"
+        "AUC 只说明排序；高风险不等于会退。"
+        "下方全特征对照约 **0.83**，含下单瞬间尺码，不能当成付款前分数。"
         "数字为本仓库复现指标，**不是**外部竞赛排名。"
+        "结论只对本教学订单表成立。"
     )
     st.markdown(
         "本页主表寻源：仓库 `outputs/tables/fashion_returns_provenance.md`"
@@ -1033,6 +1091,26 @@ with tab_model:
     st.caption(
         "风险分是历史订单上的统计估计，不是对某一笔真实下单的担保。"
     )
+    if _timing_csv.exists():
+        try:
+            _tm_show = pd.read_csv(_timing_csv)
+            _pre_show = _tm_show.loc[_tm_show["feature_set"] == "pre_decision"]
+            if not _pre_show.empty:
+                _pr = _pre_show.iloc[0]
+                st.subheader("默认路径：下单前可得")
+                p1, p2, p3, p4 = st.columns(4)
+                p1.metric("AUC", f"{float(_pr['auc']):.3f}")
+                p2.metric("精确率", f"{float(_pr['precision']):.3f}")
+                p3.metric("召回", f"{float(_pr['recall']):.3f}")
+                p4.metric("F1", f"{float(_pr['f1']):.3f}")
+                st.caption(
+                    "精确率约 0.40：被标成高风险的订单里，大约四成后来真退。"
+                    "召回约 0.78：会退的单里，大约八成被捞出来。"
+                    "高风险不等于会退。"
+                )
+        except Exception:
+            st.caption("暂无默认路径 timing 表。")
+    st.subheader("全特征对照（含下单瞬间，不是默认路径）")
     _cmp_path = TABLES_DIR / "model_comparison_metrics.csv"
     if _cmp_path.exists():
         _cmp = pd.read_csv(_cmp_path)
@@ -1056,8 +1134,9 @@ with tab_model:
             _cmp_show[_col] = _cmp_show[_col].map(lambda v: f"{float(v):.3f}")
         st.dataframe(_cmp_show, use_container_width=True, hide_index=True)
         st.caption(
-            "上表来自入库验收文件 `model_comparison_metrics.csv`（报告数字真源："
-            "random_state=42，test_size=0.2，22 特征，泄漏列已剔除）。"
+            "上表来自入库对照文件 `model_comparison_metrics.csv`（22 特征对照："
+            "random_state=42，test_size=0.2，泄漏列已剔除）。产品默认路径数字以 "
+            "`decision_timing_model_metrics.csv` 的 `pre_decision` 为准。"
             "逻辑回归 AUC 0.837，随机森林 0.834，排序打平；"
             "森林准确率更高（79.8% 对 76.3%），但更少把订单判成会退（召回 0.61 对 0.74）。"
             "下面「加载模型」用同一超参口径（RF 树数=200）；"
@@ -1136,12 +1215,15 @@ with tab_model:
 
         st.success(
             f"**当前这套随机森林**：准确率约 **{metrics['accuracy']:.0%}**，"
-            f"AUC **{metrics['auc']:.3f}**，F1 **{metrics['f1']:.0%}**"
+            f"AUC **{metrics['auc']:.3f}**，"
+            f"精确率 **{metrics['precision']:.0%}**，"
+            f"召回 **{metrics['recall']:.0%}**，"
+            f"F1 **{metrics['f1']:.0%}**"
             f"（{_fs_labels.get(model_result.feature_set, model_result.feature_set)}）。"
-            "全特征上它没有明显强过逻辑回归，对照见上方。"
+            "高风险不等于会退。全特征对照没有明显强过逻辑回归。"
         )
         st.caption(
-            "此处 AUC / 准确率 / F1 均为本仓库泄漏安全划分上的复现指标，"
+            "此处指标均为本仓库泄漏安全划分上的复现结果，"
             "不是外部竞赛官方排名。"
         )
 
@@ -1353,16 +1435,19 @@ with tab_theory:
     st.markdown(
         """
 1. **退货建模主表** `fashion_returns_master.csv`  
+   - **数据声明**：教学订单表特征（5 万行、顺序订单号、无缺失/无日期）；结论不外推到真实品牌或淘宝订单。  
    - **下载当时官方页**：https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back  
      （本机 2026-11-17 下载；2026-12-22 公开复查 404）  
    - **当前可点击复现 URL**：https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
    - 寻源与 SHA-256：`outputs/tables/fashion_returns_provenance.md`  
-   - **默认产品路径**：`pre_decision` AUC ≈ 0.72；全特征/含下单瞬间对照 ≈ 0.83（见 timing / comparison 表）  
+   - **默认产品路径**：`pre_decision` AUC ≈ 0.72，精确率 ≈ 0.40，召回 ≈ 0.78；高风险不等于会退。  
+   - **全特征对照**：含下单瞬间约 0.83（见 comparison 表），不是付款前分数。  
    - 品牌知识库：`data/brand_lexicon.csv`（建议确认，非品牌退货率）
 
 2. **宏观行为漏斗**（天池）  
    - https://tianchi.aliyun.com/dataset/649  
-   - 本项目指标：cart 弃单约 52.1%，cart→buy 约 47.9%，中位间隔约 42.3 h
+   - **用户级主口径**：加购过的人里约 52.1% 最终没买；cart→buy 约 47.9%；中位间隔约 42.3 h  
+   - **事件级对照**：按次数 `1-buy/cart` ≈ 63.6%，只描述漏斗柱高
 
 3. **扩展可读品类漏斗**（REES46 / Kaggle）  
    - https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store  
@@ -1377,11 +1462,12 @@ with tab_theory:
     st.subheader("研究局限性（答辩口径）")
     st.markdown(
         """
-1. **主表**：下载当时官方页与 404 复查见 provenance；仓库 GitHub raw 为当前可点击复现镜像 + SHA-256。  
+1. **主表**：下载当时官方页与 404 复查见 provenance；仓库 GitHub raw 为当前可点击复现镜像 + SHA-256。本表按教学订单表使用，结论不外推到真实店铺。  
 2. **三套数据不可键对齐**：只用阶段链衔接构念，禁止拼「某连衣裙弃购=退货」。  
-3. **默认避雷路径指标是 `pre_decision`（≈0.72）**；≈0.83 为含下单瞬间全特征对照。  
-4. **品牌知识库须确认才写入档次**；① 默认规则输出，大模型仅研究细节可选。  
-5. 风险分非对单笔真实下单的担保。
+3. **默认避雷路径指标是 `pre_decision`（AUC≈0.72，精确率≈0.40，召回≈0.78）**；高风险不等于会退。≈0.83 为含下单瞬间全特征对照。  
+4. **弃单主口径是用户级 52.1%**；事件级 63.6% 只作漏斗次数对照。  
+5. **品牌知识库须确认才写入档次**；① 默认规则输出，大模型仅研究细节可选。  
+6. 风险分非对单笔真实下单的担保。人工满意度表尚未采集，不计入验收通过。
         """
     )
 
@@ -1395,8 +1481,9 @@ with tab_theory:
     st.markdown(
         "- **H1**：10 个服装品类上，落差占比和退货率同向，但占比都在九成左右，"
         "只能说规则过线，不能说已经证实「占比越高就越会退」。\n"
-        "- **H2**：从下单前特征（≈0.72）到含下单瞬间尺码等全特征（≈0.83），"
-        "预测明显变好；默认避雷路径仍用前者。\n"
+        "- **H2**：从基础特征到含下单瞬间尺码等全特征，预测明显变好；"
+        "默认避雷路径仍用下单前特征（AUC≈0.72，精确率≈0.40）。"
+        "全特征 ≈0.83 是对照上限。\n"
         "- **H3**：下单前看没看评论、尺码表，和后来退不退有关；多重比较校正后仍然成立。"
     )
     with st.expander("假设全文与验收明细", expanded=defense_mode):
