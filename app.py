@@ -160,10 +160,11 @@ HAS_OFFLINE_FUNNEL = (TABLES_DIR / "stage1_sor_macro_funnel.csv").exists()
 CLOUD_DEGRADED = (not HAS_USER_BEHAVIOR_CSV) or (not HAS_FASHION_CSV)
 fashion_categories = load_fashion_category_options()
 
-# 首页数字：从汇总表读真实合计（本公开表恰好 50000 行，不是页面凑整）
+# 首页数字：订单/退货率来自主表汇总；AUC 只报默认产品路径 pre_decision（不与 0.83 打架）
 _hero_orders = "50,000"
 _hero_rr = "28.1%"
-_hero_auc = "0.69 → 0.83"
+_hero_auc = "≈0.72"
+_hero_auc_help = "下单前可得特征（pre_decision）；含下单瞬间全特征≈0.83 见③对照"
 _cat_sum = TABLES_DIR / "category_level_summary.csv"
 if _cat_sum.exists():
     try:
@@ -174,6 +175,15 @@ if _cat_sum.exists():
             if _n_ord > 0:
                 _hero_orders = f"{_n_ord:,}"
                 _hero_rr = f"{_n_ret / _n_ord * 100:.1f}%"
+    except Exception:
+        pass
+_timing_csv = TABLES_DIR / "decision_timing_model_metrics.csv"
+if _timing_csv.exists():
+    try:
+        _tm = pd.read_csv(_timing_csv)
+        _pre = _tm.loc[_tm["feature_set"] == "pre_decision", "auc"]
+        if not _pre.empty and pd.notna(_pre.iloc[0]):
+            _hero_auc = f"{float(_pre.iloc[0]):.2f}"
     except Exception:
         pass
 _funnel_csv = TABLES_DIR / "stage1_sor_macro_funnel.csv"
@@ -230,7 +240,7 @@ st.markdown(
   <p class="tagline">付款前，先看清这类商品别人为什么退</p>
   <p class="sub">
     在①提出想买的商品，系统立刻给出结论：其他人为什么退货、避雷要点是什么。
-    退货细账用服装订单；全站犹豫、跨品类漏斗是另外两套数，不要拼成一条因果。
+    退货细账用服装订单；全站犹豫与跨品类漏斗是另外两套数——④里用「阶段链」衔接构念，不做订单级伪对齐。
   </p>
 </div>
 """,
@@ -240,10 +250,11 @@ st.markdown(
 m1, m2, m3 = st.columns(3)
 m1.metric("服装订单（退货主数据）", _hero_orders)
 m2.metric("主数据退货率", _hero_rr)
-m3.metric("加上尺码/评价后 AUC", _hero_auc)
+m3.metric("下单前预警 AUC", _hero_auc)
 st.caption(
-    f"订单数来自 `fashion_returns_master` 合计（本公开表正好 {_hero_orders} 行，不是页面凑整）；"
-    f"退货率 = 退货单 / 订单。AUC 对照见③。"
+    f"订单数来自 `fashion_returns_master` 合计（{_hero_orders} 行）；"
+    f"退货率 = 退货单 / 订单。"
+    f"AUC 为默认路径 pre_decision（{_hero_auc_help}）。"
 )
 
 c_guide, c_mode = st.columns([4, 1.2])
@@ -815,45 +826,54 @@ with tab_avoidance:
     if not _pq:
         st.caption("可先填写商品名再生成；不填则按当前品类给建议。")
 
+    st.caption(
+        "默认用**规则模板**根据证据表生成（非大模型润色）。"
+        "仅在打开「研究细节」且勾选下方选项时才调用大模型。"
+    )
+    _use_llm = False
+    if defense_mode:
+        _use_llm = st.checkbox(
+            "额外用大模型润色（可选，需 DEEPSEEK_API_KEY）",
+            value=False,
+            key="ai_use_llm_optional",
+        )
+
     if st.button("生成建议：其他人为什么退货 · 避雷要点", type="primary"):
         with st.spinner("正在生成避雷建议…"):
-            try:
-                api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
-            except Exception:
-                api_key = ""
-
-            if not api_key:
-                if defense_mode:
-                    st.error(
-                        "未检测到 API Key：请在 Streamlit secrets 填入 DEEPSEEK_API_KEY。"
-                    )
+            # 主路径：确定性规则输出
+            if not _use_llm:
                 result = {
-                    "ok": False,
+                    "ok": True,
                     "used_fallback": True,
-                    "fallback_mode": "hard_template",
-                    "problems": ["无 API Key，使用失败回退模板"],
+                    "fallback_mode": "rules_default",
+                    "problems": [],
                     "data": build_fallback_advice_json(advice_evidence),
                     "raw_preview": "",
                 }
-                _render_advice_result(result, "避雷建议（规则模板）")
+                _render_advice_result(result, "避雷建议（规则 · 证据表）")
             else:
-                raw = ""
                 try:
-                    client = OpenAI(api_key=api_key, base_url="https://api.deepseek.com")
+                    api_key = st.secrets.get("DEEPSEEK_API_KEY", "")
+                except Exception:
+                    api_key = ""
+                if not api_key:
+                    st.error("未检测到 DEEPSEEK_API_KEY，已回退规则模板。")
+                    result = {
+                        "ok": False,
+                        "used_fallback": True,
+                        "fallback_mode": "hard_template",
+                        "problems": ["无 API Key"],
+                        "data": build_fallback_advice_json(advice_evidence),
+                        "raw_preview": "",
+                    }
+                    _render_advice_result(result, "避雷建议（规则模板）")
+                else:
+                    raw = ""
                     try:
-                        response = client.chat.completions.create(
-                            model="deepseek-chat",
-                            messages=[
-                                {"role": "system", "content": SYSTEM_PROMPT},
-                                {"role": "user", "content": prompt},
-                            ],
-                            temperature=0.3,
-                            response_format={"type": "json_object"},
+                        client = OpenAI(
+                            api_key=api_key, base_url="https://api.deepseek.com"
                         )
-                        raw = response.choices[0].message.content or ""
-                    except Exception as e_fmt:
-                        err = str(e_fmt).lower()
-                        if "response_format" in err or "json_object" in err:
+                        try:
                             response = client.chat.completions.create(
                                 model="deepseek-chat",
                                 messages=[
@@ -861,25 +881,37 @@ with tab_avoidance:
                                     {"role": "user", "content": prompt},
                                 ],
                                 temperature=0.3,
+                                response_format={"type": "json_object"},
                             )
                             raw = response.choices[0].message.content or ""
-                        else:
-                            raise
-
-                    result = resolve_advice_payload(raw, advice_evidence)
-                    title = (
-                        "AI 建议"
-                        if result.get("ok")
-                        else "AI 建议（已校验/回退）"
-                    )
-                    _render_advice_result(result, title)
-                except Exception as e:
-                    st.error(f"调用 AI 接口失败：{e}")
-                    result = resolve_advice_payload(None, advice_evidence)
-                    result["problems"] = [f"接口异常: {e}"] + list(
-                        result.get("problems") or []
-                    )
-                    _render_advice_result(result, "避雷建议（接口失败 · 回退模板）")
+                        except Exception as e_fmt:
+                            err = str(e_fmt).lower()
+                            if "response_format" in err or "json_object" in err:
+                                response = client.chat.completions.create(
+                                    model="deepseek-chat",
+                                    messages=[
+                                        {"role": "system", "content": SYSTEM_PROMPT},
+                                        {"role": "user", "content": prompt},
+                                    ],
+                                    temperature=0.3,
+                                )
+                                raw = response.choices[0].message.content or ""
+                            else:
+                                raise
+                        result = resolve_advice_payload(raw, advice_evidence)
+                        title = (
+                            "大模型建议（已校验）"
+                            if result.get("ok")
+                            else "大模型建议（已回退规则）"
+                        )
+                        _render_advice_result(result, title)
+                    except Exception as e:
+                        st.error(f"调用接口失败：{e}")
+                        result = resolve_advice_payload(None, advice_evidence)
+                        result["problems"] = [f"接口异常: {e}"] + list(
+                            result.get("problems") or []
+                        )
+                        _render_advice_result(result, "避雷建议（规则回退）")
 
 # ===========================================================================
 # 标签页二：购买转化（分析成果保留；文案访客化）
@@ -993,9 +1025,9 @@ with tab_model:
     )
     st.markdown(
         "本页主表寻源：仓库 `outputs/tables/fashion_returns_provenance.md`"
-        "（SHA-256 可核验；未锁定唯一官方 dataset URL）。"
-        "相近代码线索（**非**下载页）："
-        "https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39"
+        "（SHA-256 可核验）。下载当时官方页："
+        "https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back"
+        "（2026-12-22 复查 404；当前复现见 GitHub raw）。"
         " · 三源完整链接见 **④ 研究说明**。"
     )
     st.caption(
@@ -1037,8 +1069,9 @@ with tab_model:
             st.markdown(
                 """
                 - 数据：`fashion_returns_master.csv`；预测 `returned`；与行为漏斗分离。
-                - 来源：公开检索未锁定唯一官方 dataset URL（见 `fashion_returns_provenance.md`）；
-                  天池 / REES46 为漏斗与扩展源，**非本页主赛**；完整 URL 见④。
+                - 来源：本机 2026-11-17 下载自 Kaggle `sergionefedov/will-this-order-come-back`
+                  （见 `fashion_returns_provenance.md`；2026-12-22 该页 404）；
+                  天池 / REES46 为漏斗与扩展源，完整 URL 见④。
                 - 时点：`pre_decision`=浏览阶段；`at_order`=加下单瞬间尺码等；`return_reason` 永不入模。
                 - 防泄漏：剔除 `return_reason` / `order_id`；分层 8:2；F1 最优阈值校准分档。
                 - **指标口径**：LR/RF AUC 为本项目同划分复现结果，**非**外部竞赛名次（本项目未提交对应官方榜）。
@@ -1251,27 +1284,39 @@ with tab_model:
                     use_container_width=True,
                 )
 
-        cm_column, roc_column = st.columns(2)
-        with cm_column:
-            st.markdown("**混淆矩阵**")
-            fig_cm = plot_confusion_matrix(model_result.confusion)
-            st.pyplot(fig_cm)
-            plt.close(fig_cm)
-            tn, fp, fn, tp = model_result.confusion.ravel()
+        _has_eval = (
+            getattr(model_result, "y_test", None) is not None
+            and len(model_result.y_test) > 0
+            and getattr(model_result, "y_proba", None) is not None
+            and len(model_result.y_proba) > 0
+        )
+        if _has_eval:
+            cm_column, roc_column = st.columns(2)
+            with cm_column:
+                st.markdown("**混淆矩阵**")
+                fig_cm = plot_confusion_matrix(model_result.confusion)
+                st.pyplot(fig_cm)
+                plt.close(fig_cm)
+                tn, fp, fn, tp = model_result.confusion.ravel()
+                st.caption(
+                    f"正确识别退货 {tp} 笔，漏报 {fn} 笔，误报 {fp} 笔，"
+                    f"正确识别未退货 {tn} 笔。"
+                )
+            with roc_column:
+                st.markdown("**ROC 曲线**")
+                fig_roc = plot_roc_curve(
+                    model_result.y_test,
+                    model_result.y_proba,
+                    metrics["auc"],
+                )
+                st.pyplot(fig_roc)
+                plt.close(fig_roc)
+                st.caption("曲线越靠近左上角，区分能力越强。")
+        else:
             st.caption(
-                f"正确识别退货 {tp} 笔，漏报 {fn} 笔，误报 {fp} 笔，"
-                f"正确识别未退货 {tn} 笔。"
+                "当前为入库精简模型制品（含指标与可互动预测）；"
+                "ROC/混淆矩阵大数组未打包。数字以 metrics 与验收表为准。"
             )
-        with roc_column:
-            st.markdown("**ROC 曲线**")
-            fig_roc = plot_roc_curve(
-                model_result.y_test,
-                model_result.y_proba,
-                metrics["auc"],
-            )
-            st.pyplot(fig_roc)
-            plt.close(fig_roc)
-            st.caption("曲线越靠近左上角，区分能力越强。")
 
         st.markdown("**哪些因素最影响退货预测**")
         fig_importance = plot_feature_importance(model_result.importance_df, top_n=15)
@@ -1308,8 +1353,10 @@ with tab_theory:
     st.markdown(
         """
 1. **退货建模主表** `fashion_returns_master.csv`  
-   - **本项目发布 URL**：https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
-   - 寻源与 SHA-256：`outputs/tables/fashion_returns_provenance.md`（第三方 slug 未锁定；以本仓库发布为准）  
+   - **下载当时官方页**：https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back  
+     （本机 2026-11-17 下载；2026-12-22 公开复查 404）  
+   - **当前可点击复现 URL**：https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
+   - 寻源与 SHA-256：`outputs/tables/fashion_returns_provenance.md`  
    - **默认产品路径**：`pre_decision` AUC ≈ 0.72；全特征/含下单瞬间对照 ≈ 0.83（见 timing / comparison 表）  
    - 品牌知识库：`data/brand_lexicon.csv`（建议确认，非品牌退货率）
 
@@ -1323,13 +1370,18 @@ with tab_theory:
         """
     )
 
+    from app_pages.stage_chain import render_stage_chain
+
+    render_stage_chain(st)
+
     st.subheader("研究局限性（答辩口径）")
     st.markdown(
         """
-1. **主表发布页为本仓库 GitHub raw**（非原 Kaggle slug）；SHA-256 + 字典可核验。  
-2. **三套数据不可键对齐**：服装退货 / 天池行为 / REES46 漏斗禁止拼成同一品类因果。  
+1. **主表**：下载当时官方页与 404 复查见 provenance；仓库 GitHub raw 为当前可点击复现镜像 + SHA-256。  
+2. **三套数据不可键对齐**：只用阶段链衔接构念，禁止拼「某连衣裙弃购=退货」。  
 3. **默认避雷路径指标是 `pre_decision`（≈0.72）**；≈0.83 为含下单瞬间全特征对照。  
-4. **品牌知识库须确认才写入档次**；禁止输出某品牌专属退货率；风险分非单笔担保。
+4. **品牌知识库须确认才写入档次**；① 默认规则输出，大模型仅研究细节可选。  
+5. 风险分非对单笔真实下单的担保。
         """
     )
 
@@ -1343,8 +1395,8 @@ with tab_theory:
     st.markdown(
         "- **H1**：10 个服装品类上，落差占比和退货率同向，但占比都在九成左右，"
         "只能说规则过线，不能说已经证实「占比越高就越会退」。\n"
-        "- **H2**：加上尺码、版型、评价这些信息后，预测明显变好"
-        "（AUC 大约 0.69 → 0.83）。\n"
+        "- **H2**：从下单前特征（≈0.72）到含下单瞬间尺码等全特征（≈0.83），"
+        "预测明显变好；默认避雷路径仍用前者。\n"
         "- **H3**：下单前看没看评论、尺码表，和后来退不退有关；多重比较校正后仍然成立。"
     )
     with st.expander("假设全文与验收明细", expanded=defense_mode):

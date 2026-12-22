@@ -3,11 +3,11 @@
 仓库已就绪：`app.py`、`requirements.txt`、`fashion_returns_master.csv`（约 5MB）已在 `main`。
 
 > **Cloud 数据降级（已实现）**
-> - `fashion_returns_master.csv`（约 5MB）**已入库** → 退货词云 / 预测完整可用；寻源与 SHA-256 见 `outputs/tables/fashion_returns_provenance.md`。
+> - `fashion_returns_master.csv`（约 5MB）**已入库** → 退货词云 / 预测完整可用；下载当时官方页与 SHA-256 见 `outputs/tables/fashion_returns_provenance.md`。
 > - `UserBehavior.csv`（约 3GB）**不入库** → 行为漏斗页自动改用
 >   `outputs/tables/stage1_sor_macro_funnel.csv`（本地全量聚合结果，数字一致），
 >   顶部会显示「Cloud 降级」横幅；页面不崩溃、不空等扫描。
-> - 退货模型：Cloud / 本地统一 `RF_N_ESTIMATORS=200`（与验收表同口径）；首次加载训练后写入 `outputs/models/`（运行时缓存，不入库）；同会话靠 Streamlit `cache_resource`。报告数字以入库 `model_comparison_metrics.csv` 为准。
+> - 退货模型：默认路径 `pre_decision` 的 joblib **已入库**（`outputs/models/rf_pre_decision_n200_…joblib`），Cloud 优先加载、避免冷启动；`RF_N_ESTIMATORS=200`。报告数字以 `decision_timing` / `model_comparison` 入库表为准。
 
 ## 1. 登录并新建应用
 

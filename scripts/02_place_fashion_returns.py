@@ -110,26 +110,17 @@ def main() -> None:
             [
                 "# fashion_returns_master.csv 落地说明",
                 "",
-                "## 搜索结论（HuggingFace / Kaggle）",
+                "## 官方采集源 URL",
                 "",
-                "- HuggingFace：`HfApi.list_datasets` 检索 `fashion returns` /"
-                " `fashion_returns_master` / `return_reason fashion`，"
-                "**未找到**与本项目 22 特征 + `return_reason` + `returned` 同构的公开数据集。",
-                "- Kaggle：存在同主题 notebook"
-                " [`sergionefedov/notebook6cc409dd39`](https://www.kaggle.com/code/sergionefedov/notebook6cc409dd39)"
-                "（Fashion Returns Prediction，强调 size mismatch / category / fabric / region），"
-                "但本机 **无** `~/.kaggle/kaggle.json`，无法 API 重下；"
-                "公开检索也未稳定解析到可匿名下载的 dataset slug。",
-                "- 其它 Kaggle 退货集（ReturnIQ、India ecommerce returns、Apparel BI 等）"
-                "列名与代码硬编码 schema **不一致**，硬映射会引入大量虚构字段，已排除。",
+                "本机下载记录锁定：",
+                "https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back",
                 "",
-                "## 实际采用来源",
-                "",
-                f"- 本地 Kaggle 风格压缩包：`{SRC_ZIP}`"
+                f"- 本地压缩包：`{SRC_ZIP}`"
                 "（内含 `fashion_returns_master.csv` + `data_dictionary.csv`）",
                 f"- 已解压副本：`{src_master}`",
                 f"- 复制到项目根：`{OUT_CSV}`",
                 f"- 字段字典：`{OUT_DICT if src_dict else '（无）'}`",
+                "- 完整哈希、列顺序与 404 复查见仓库已维护的 provenance 正文。",
                 "",
                 "## 列校验",
                 "",

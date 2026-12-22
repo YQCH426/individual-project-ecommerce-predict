@@ -708,10 +708,13 @@ def save_return_model_result(
     path: str | Path | None = None,
     n_estimators: int = 200,
     random_state: int = RANDOM_STATE,
+    *,
+    ship_lite: bool = True,
 ) -> Path:
     """
     序列化到 outputs/models。
-    不写入完整 ``data`` 表（避免几十 MB）；加载后再按需挂回 CSV。
+    默认 ship_lite：不写入 data / 测试集大数组（便于入库）；加载后挂回 CSV。
+    ROC/混淆矩阵若缺数组，页面可提示重新评估或仅展示 metrics。
     """
     MODEL_CACHE_DIR.mkdir(parents=True, exist_ok=True)
     out = Path(path) if path else model_cache_path(
@@ -719,14 +722,24 @@ def save_return_model_result(
         n_estimators=n_estimators,
         random_state=random_state,
     )
+    if ship_lite:
+        y_test = pd.Series(dtype=float)
+        y_pred = np.array([], dtype=int)
+        y_proba = np.array([], dtype=float)
+        confusion = np.zeros((2, 2), dtype=int)
+    else:
+        y_test = result.y_test
+        y_pred = result.y_pred
+        y_proba = result.y_proba
+        confusion = result.confusion
     slim = ReturnModelResult(
         model=result.model,
         metrics=result.metrics,
-        confusion=result.confusion,
+        confusion=confusion,
         importance_df=result.importance_df,
-        y_test=result.y_test,
-        y_pred=result.y_pred,
-        y_proba=result.y_proba,
+        y_test=y_test,
+        y_pred=y_pred,
+        y_proba=y_proba,
         train_size=result.train_size,
         test_size=result.test_size,
         defaults=result.defaults,
@@ -740,13 +753,14 @@ def save_return_model_result(
         construct_importance=result.construct_importance,
     )
     payload = {
-        "version": 2,
+        "version": 3,
         "csv_sha256": EXPECTED_CSV_SHA256,
         "n_estimators": int(n_estimators),
         "random_state": int(random_state),
+        "ship_lite": bool(ship_lite),
         "result": slim,
     }
-    joblib.dump(payload, out, compress=3)
+    joblib.dump(payload, out, compress=9)
     return out
 
 

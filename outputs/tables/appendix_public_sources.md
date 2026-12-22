@@ -1,13 +1,13 @@
 # 附录：有官方链接的公开数据源（对照用，不替换主模型）
 
 > **性质**：扩源只加厚「可点开的官方页 + 对照叙事」；**不**替换 `fashion_returns_master` 主建模，**不**重训并改口主 AUC。  
-> **主表寻源**：见 `fashion_returns_provenance.md`（SHA-256 制品化；无唯一官方 slug）。
+> **主表寻源**：见 `fashion_returns_provenance.md`（本机下载页为 Kaggle `sergionefedov/will-this-order-come-back`；2026-12-22 该页 404；SHA-256 制品化）。
 
 ## 1. 本项目已用（主路径 / 扩展页）
 
 | 角色 | 名称 | 官方链接 | 进主模型？ |
 |------|------|----------|------------|
-| 主建模微数据 | `fashion_returns_master.csv` | [本仓库 raw 发布](https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv)（非原 Kaggle slug） | **是** |
+| 主建模微数据 | `fashion_returns_master.csv` | 下载当时：[Kaggle 历史页](https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back)（2026-12-22 复查 404）；当前复现：[本仓库 raw](https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv) | **是** |
 | 宏观行为漏斗 | 天池 User Behavior | https://tianchi.aliyun.com/dataset/649 | 否（②） |
 | 可读品类漏斗 | REES46 multi-category store | https://www.kaggle.com/datasets/mkechinov/ecommerce-behavior-data-from-multi-category-store | 否（⑤） |
 
@@ -27,4 +27,4 @@
 
 ## 3. 报告可用表述
 
-> 主退货建模使用仓库内已校验的 `fashion_returns_master.csv`（SHA-256 见 provenance）；公开检索未锁定唯一官方 dataset slug，故不以虚构竞赛链接冒充下载页。天池与 REES46 提供可点击的行为侧官方页。另列有官方链接的 Boutique / Apparel BI / ReturnIQ 等公开表，仅作原因分布或行业对照附录，不并入主模型特征白名单。
+> 主退货建模使用仓库内已校验的 `fashion_returns_master.csv`（SHA-256 见 provenance）。本机下载页为 Kaggle `sergionefedov/will-this-order-come-back`；2026-12-22 该页复查为 404，当前可点击复现以本仓库 raw 为准。天池与 REES46 提供可点击的行为侧官方页。另列有官方链接的 Boutique / Apparel BI / ReturnIQ 等公开表，仅作原因分布或行业对照附录，不并入主模型特征白名单。

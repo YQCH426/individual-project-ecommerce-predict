@@ -26,9 +26,11 @@
 
 - **用途**：退货词云、退货预测、AI 属性切片。
 - **内容**：5 万单；含品类、面料、版型、价格、尺码匹配等，以及 `returned` / `return_reason`（**无品牌列**）。
-- **稳定发布 URL（本项目 GitHub）**：  
+- **下载当时官方页（本机 2026-11-17）**：[Kaggle · Will This Order Come Back?](https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back)  
+  2026-12-22 公开复查该页返回 404；寻源证据与 SHA-256 见 [`fashion_returns_provenance.md`](outputs/tables/fashion_returns_provenance.md)。
+- **当前可点击复现 URL（本项目 GitHub）**：  
   https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
-  （浏览页：[blob/main/…](https://github.com/YQCH426/individual-project-ecommerce-predict/blob/main/fashion_returns_master.csv)；寻源与 SHA-256 见 [`fashion_returns_provenance.md`](outputs/tables/fashion_returns_provenance.md)）
+  （浏览页：[blob/main/…](https://github.com/YQCH426/individual-project-ecommerce-predict/blob/main/fashion_returns_master.csv)）
 - **产品路径指标（默认）**：`pre_decision` RF AUC ≈ **0.718**（见 `decision_timing_model_metrics.csv`）。  
 - **全特征对照（含下单瞬间）**：同划分 LR ≈ **0.837** / RF ≈ **0.834**（`model_comparison_metrics.csv`，22 特征）。  
 - **Cloud**：约 5MB **已入库**；行为大 CSV 仍不入库。
@@ -109,7 +111,7 @@ streamlit run app.py
 | `data_dictionary.csv` | **是** | 与主表 provenance 配套 |
 | `UserBehavior.csv`（~3GB） | 否 | 体积过大；用汇总表降级 |
 | `outputs/tables/*`（allowlist） | 部分是 | 漏斗/验收/附录证据 |
-| `outputs/models/*.joblib` | 否（本地缓存） | 首次加载自动训练并写入，避免反复冷启动 |
+| `outputs/models/rf_pre_decision_n200_*.joblib` | **是**（仅默认路径） | Cloud 免冷启动；其它 feature_set 仍可本地缓存 |
 
 ## 项目结构（核心）
 

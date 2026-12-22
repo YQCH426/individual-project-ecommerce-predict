@@ -29,6 +29,17 @@ def test_fashion_csv_sha256_matches_provenance():
     assert csv_path.stat().st_size == 5_381_133
 
 
+def test_official_source_records_kaggle_download_page():
+    url_file = ROOT / "data" / "OFFICIAL_SOURCE.url.txt"
+    provenance = ROOT / "outputs" / "tables" / "fashion_returns_provenance.md"
+    expected = "https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back"
+    assert expected in url_file.read_text(encoding="utf-8")
+    text = provenance.read_text(encoding="utf-8")
+    assert expected in text
+    assert "11038515" in text
+    assert "418ca35aa9687163825d6e3f4e2431e823f3e14e11fb9bf78c53f81cd1dd2dbd" in text
+
+
 def test_pre_decision_excludes_size_mismatch():
     import return_model as rm
 

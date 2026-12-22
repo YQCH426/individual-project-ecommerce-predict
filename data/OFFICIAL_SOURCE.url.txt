@@ -1,0 +1,3 @@
+# 本机 2026-11-17 从该 Kaggle 数据集页下载 archive.zip。
+# 2026-12-22 公开复查该 URL 返回 404；当前可点击复现见 GitHub raw 镜像。
+OFFICIAL_DATASET_URL=https://www.kaggle.com/datasets/sergionefedov/will-this-order-come-back
