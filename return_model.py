@@ -919,11 +919,11 @@ def _risk_advice(
     :return: 一句话建议
     """
     if probability >= high:
-        head = "退货风险高，建议暂缓下单"
+        head = "退货风险偏高，建议先核对尺码和评价；高风险不等于会退"
     elif probability >= low:
         head = "退货风险中等，建议下单前再核对商品信息"
     else:
-        head = "退货风险较低，可放心下单"
+        head = "退货风险较低，仍建议核对尺码表后再决定"
 
     hints: List[str] = []
     if float(row.get("size_mismatch", 0)) >= 1:

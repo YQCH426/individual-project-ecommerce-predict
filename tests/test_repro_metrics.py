@@ -76,6 +76,35 @@ def test_acceptance_split_meta():
     assert int(row["n_features"]) == 22
 
 
+def test_placeholder_llm_labels_are_not_treated_as_collected(tmp_path: Path):
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "llm_eval", ROOT / "scripts" / "14_llm_advice_eval.py"
+    )
+    mod = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(mod)
+    labels = tmp_path / "labels.csv"
+    labels.write_text(
+        "case_id,label_format_ok,label_theory_ok,label_notes\n"
+        "C01,,,尚未采集：填真实人工标签后再对比\n",
+        encoding="utf-8",
+    )
+    mod.LABELS_CSV = labels
+    runs = pd.DataFrame(
+        [{"case_id": "C01", "theory_consistency": 1.0, "format_success": True}]
+    )
+    assert mod.compare_testset_labels(runs) is None
+    rubric = tmp_path / "rubric.csv"
+    rubric.write_text(
+        "case_id,score_overall_1to5\nC01,\n",
+        encoding="utf-8",
+    )
+    scores = pd.read_csv(rubric)["score_overall_1to5"]
+    assert not pd.to_numeric(scores, errors="coerce").notna().any()
+
+
 def test_rf_n_estimators_unified():
     import return_model as rm
 

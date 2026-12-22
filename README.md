@@ -32,7 +32,7 @@
 - **当前可点击复现 URL（本项目 GitHub）**：  
   https://raw.githubusercontent.com/YQCH426/individual-project-ecommerce-predict/main/fashion_returns_master.csv  
   （浏览页：[blob/main/…](https://github.com/YQCH426/individual-project-ecommerce-predict/blob/main/fashion_returns_master.csv)）
-- **产品路径指标（默认）**：`pre_decision` RF AUC ≈ **0.718**，精确率 ≈ **0.396**，召回 ≈ **0.777**（见 `decision_timing_model_metrics.csv`）。AUC 只说明排序；高风险不等于会退。  
+- **产品路径指标（默认）**：`pre_decision` RF AUC ≈ **0.718**，精确率 ≈ **0.396**，召回 ≈ **0.777**（见 `decision_timing_model_metrics.csv`）。AUC 只说明排序；高风险只提醒先核对，不等于会退。F1 阈值 0.35；提到 0.50 时精确率约 0.51、召回约 0.43。  
 - **全特征对照（含下单瞬间）**：同划分 LR ≈ **0.837** / RF ≈ **0.834**（`model_comparison_metrics.csv`，22 特征）。这是上限对照，不是付款前避雷分数。  
 - **Cloud**：约 5MB **已入库**；行为大 CSV 仍不入库。
 - **品牌**：[`data/brand_lexicon.csv`](data/brand_lexicon.csv) 为知识库建议，须确认后才写入档次；禁止品牌专属退货率。

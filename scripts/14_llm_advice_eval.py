@@ -438,6 +438,16 @@ def compare_testset_labels(runs: pd.DataFrame) -> pd.DataFrame | None:
     labels = pd.read_csv(LABELS_CSV)
     if labels.empty or "case_id" not in labels.columns:
         return None
+    notes = labels.get("label_notes")
+    if notes is not None:
+        placeholder = notes.astype(str).str.contains("示例|尚未采集|待填", regex=True, na=False)
+        labels = labels.loc[~placeholder].copy()
+    score_cols = [c for c in ("label_format_ok", "label_theory_ok") if c in labels.columns]
+    if score_cols:
+        filled = labels[score_cols].apply(pd.to_numeric, errors="coerce").notna().any(axis=1)
+        labels = labels.loc[filled].copy()
+    if labels.empty:
+        return None
     merged = runs.merge(labels, on="case_id", how="inner", suffixes=("", "_label"))
     if merged.empty:
         return None
@@ -662,11 +672,23 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
             }
         )
 
+    live_fmt = None
+    stress_fmt = None
+    if n and "is_live_ok" in runs.columns:
+        live_rows = runs[runs["is_live_ok"] == True]
+        if len(live_rows):
+            live_fmt = round(float(live_rows["format_success"].mean()), 4)
+    if n and "mode" in runs.columns:
+        stress_rows = runs[runs["mode"] == "synthetic"]
+        if len(stress_rows):
+            stress_fmt = round(float(stress_rows["format_success"].mean()), 4)
     summary.update(
         {
             "format_success_rate": (
                 round(float(runs["format_success"].mean()), 4) if n else None
             ),
+            "live_format_success_rate": live_fmt,
+            "stress_format_success_rate": stress_fmt,
             "format_usable_rate": (
                 round(float(runs["format_usable"].mean()), 4) if n else None
             ),
@@ -739,9 +761,9 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
             [
                 {
                     "case_id": "C01",
-                    "label_format_ok": 1,
-                    "label_theory_ok": 1,
-                    "label_notes": "示例：通过后改为真实人工标签",
+                    "label_format_ok": "",
+                    "label_theory_ok": "",
+                    "label_notes": "尚未采集：填真实人工标签后再对比",
                 }
             ]
         ).to_csv(LABELS_CSV, index=False)
@@ -794,7 +816,9 @@ def run_eval(live: bool = False) -> tuple[pd.DataFrame, pd.DataFrame]:
 | 用例数 | {summary['n_cases']} |
 | live 调用 | {summary['live_enabled']} |
 | 延迟 mean / p50 / p95 (ms) | {summary['latency_ms_mean']} / {summary['latency_ms_p50']} / {summary['latency_ms_p95']} |
-| **格式成功率**（严格 ok） | **{summary['format_success_rate']}** |
+| 全用例格式成功率（含畸形压测） | {summary['format_success_rate']} |
+| **真实调用格式成功率** | **{summary.get('live_format_success_rate')}** |
+| 畸形压测格式成功率 | {summary.get('stress_format_success_rate')} |
 | 格式可用率（ok∨软修补） | {summary['format_usable_rate']} |
 | **理论一致性均分** (0-1) | **{summary['theory_consistency_mean']}** |
 | **证据可追溯均分** (0-1) | **{summary.get('evidence_traceability_mean')}** |
@@ -847,7 +871,9 @@ python scripts/14_llm_advice_eval.py --live    # 有 DEEPSEEK_API_KEY 时
         f"- 总评：{flag}",
         f"- 证据可追溯均分：{summary.get('evidence_traceability_mean')}",
         f"- 理论一致性均分：{summary.get('theory_consistency_mean')}",
-        f"- 格式成功率：{summary.get('format_success_rate')}（含畸形压测拉低属预期）",
+        f"- 真实调用格式成功率：{summary.get('live_format_success_rate')}",
+        f"- 全用例格式成功率（含畸形压测）：{summary.get('format_success_rate')}",
+        f"- 畸形压测格式成功率：{summary.get('stress_format_success_rate')}",
         f"- 内容用例验收通过率：{acc_rate}（{n_acc}/{n_acc_den}）",
         f"- 延迟 p50（全用例墙钟/混合）：{summary.get('latency_ms_p50')} ms",
         f"- **真实 LLM** n={summary.get('live_n')}；"
@@ -892,7 +918,11 @@ python scripts/14_llm_advice_eval.py --live    # 有 DEEPSEEK_API_KEY 时
             if human_filled
             else f"- 满意度表：`{RUBRIC_CSV.name}` 尚未采集（分数列为空），不计入通过条件"
         ),
-        f"- 标签对比：`{LABELS_CSV.name}`" + ("（已对比）" if summary.get("testset_compared") else "（填后重跑）"),
+        (
+            f"- 标签对比：`{LABELS_CSV.name}` 已用真实标签对比"
+            if summary.get("testset_compared")
+            else f"- 标签对比：`{LABELS_CSV.name}` 尚未采集真实人工标签，不计入通过条件"
+        ),
         "",
     ]
     (OUT / "llm_advice_acceptance.md").write_text("\n".join(acc_lines), encoding="utf-8")

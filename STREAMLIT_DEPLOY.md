@@ -23,7 +23,8 @@
 
 3. 点 **Deploy**，等 1–3 分钟至 Running。
 
-公网地址以 Cloud 控制台实际分配的 URL 为准。文档示例名不能当成已经上线的地址。
+公网地址以 Cloud 控制台实际分配的 URL 为准。文档示例名不能当成已经上线的地址。  
+2026-12-22 复查 `https://yqch426-ecommerce-predict.streamlit.app` 返回 404，当前没有可打开的公网演示页。部署成功后，把控制台给出的真实 URL 写进报告。
 
 ## 2. 配置 Secrets（AI 避雷）
 
