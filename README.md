@@ -103,7 +103,8 @@ DEEPSEEK_API_KEY = "你的密钥"
 python -m streamlit run app.py
 ```
 
-公网部署见 [`STREAMLIT_DEPLOY.md`](STREAMLIT_DEPLOY.md)。
+公网部署见 [`STREAMLIT_DEPLOY.md`](STREAMLIT_DEPLOY.md)。  
+用户体验问卷 6 份见 [`outputs/tables/user_eval_summary.md`](outputs/tables/user_eval_summary.md)。用例级人工满意度和测试集标签尚未采集。
 
 ## 数据文件说明
 
